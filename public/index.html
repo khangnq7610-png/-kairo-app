@@ -1,0 +1,1337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="description" content="Kairo helps you focus calmly or turn your progress into an adventure.">
+<meta name="theme-color" content="#08080e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Kairo — Focus or Adventure</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#08080e;--s1:#0f0f1a;--s2:#14141f;--s3:#1a1a28;
+  --blue:#4a9eff;--purple:#8b7fff;--green:#1fd68a;
+  --amber:#f5a623;--red:#ff5555;--pink:#e05c8a;
+  --border:rgba(74,158,255,0.15);--border2:rgba(74,158,255,0.08);
+  --text:#dde2f0;--muted:#979dbc;--dim:#858cac;
+}
+body{font-family:'Cascadia Code','SFMono-Regular',Consolas,'Liberation Mono',monospace;background:var(--bg);color:var(--text);min-height:100vh;overflow-x:hidden;font-size:14px}
+body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.03) 2px,rgba(0,0,0,0.03) 4px);pointer-events:none;z-index:9999}
+.topbar{display:flex;align-items:center;justify-content:space-between;padding:0 1.5rem;height:46px;background:var(--s1);border-bottom:0.5px solid var(--border);position:sticky;top:0;z-index:100}
+.logo{font-size:12px;font-weight:600;color:var(--blue);letter-spacing:.15em}
+.logo span{color:var(--muted)}
+.nav{display:flex;gap:2px}
+.nav-btn{background:none;border:none;color:var(--muted);font-family:inherit;font-size:11px;letter-spacing:.08em;padding:8px 12px;border-radius:7px;cursor:pointer;transition:all .15s;white-space:nowrap}
+.nav-btn:hover{color:var(--text);background:var(--s3)}
+.nav-btn.active{color:var(--blue);background:rgba(74,158,255,0.08)}
+.topbar-right{display:flex;align-items:center;gap:18px}
+.sys{font-size:11px;color:var(--muted);letter-spacing:.05em}
+.sys b{font-weight:500}
+.sys.green b{color:var(--green)}
+.sys.purple b{color:var(--purple)}
+.sys.amber b{color:var(--amber)}
+.online{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--green);letter-spacing:.06em}
+.pulse{width:6px;height:6px;border-radius:50%;background:var(--green);animation:pulse 2s infinite}
+@keyframes pulse{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(31,214,138,.4)}50%{opacity:.7;box-shadow:0 0 0 4px rgba(31,214,138,0)}}
+.page{display:none;padding:1.25rem;max-width:1200px;margin:0 auto}
+.page.active{display:block}
+.g3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}
+.g2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:10px}
+.g1{margin-bottom:10px}
+.card{background:var(--s1);border:0.5px solid var(--border);border-radius:10px;padding:1rem 1.25rem}
+.card-label{font-size:11px;color:var(--blue);letter-spacing:.1em;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center}
+.card-label span{color:var(--dim)}
+.sbar{height:4px;background:var(--s3);border-radius:2px;overflow:hidden;flex:1}
+.sbar-fill{height:100%;border-radius:2px;transition:width .5s ease}
+.stat-row{display:flex;align-items:center;gap:8px;margin-bottom:9px}
+.stat-row:last-child{margin-bottom:0}
+.stat-lbl{font-size:10px;color:var(--muted);width:52px;flex-shrink:0}
+.stat-val{font-size:10px;color:var(--text);width:20px;text-align:right;flex-shrink:0}
+.xpbar{height:5px;background:var(--s3);border-radius:3px;overflow:hidden;margin-top:10px}
+.xpbar-fill{height:100%;background:var(--purple);border-radius:3px;transition:width .5s}
+.xp-meta{display:flex;justify-content:space-between;font-size:9px;color:var(--dim);margin-top:4px}
+.avatar{width:38px;height:38px;border-radius:50%;background:rgba(74,158,255,0.12);border:1.5px solid rgba(74,158,255,0.25);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:600;color:var(--blue);flex-shrink:0}
+.hdot{width:8px;height:8px;border-radius:2px;background:var(--s3);cursor:pointer;transition:all .15s}
+.hdot.done{background:var(--green)}
+.hdot.today-done{background:var(--purple)}
+.hdots{display:flex;gap:3px}
+.chk{width:18px;height:18px;padding:0;background:transparent;border:1.5px solid rgba(74,158,255,0.5);border-radius:5px;flex-shrink:0;cursor:pointer;display:flex;align-items:center;justify-content:center;transition:all .15s}
+.chk:hover{border-color:var(--green)}
+.chk.done{background:var(--green);border-color:var(--green)}
+.chk svg{display:none}
+.chk.done svg{display:block}
+.pill{display:inline-block;padding:1px 6px;border-radius:3px;font-size:9px;font-weight:500;letter-spacing:.04em}
+.pill-main{background:rgba(74,158,255,.12);color:var(--blue)}
+.pill-side{background:rgba(107,112,153,.15);color:var(--muted)}
+.pill-epic{background:rgba(245,166,35,.12);color:var(--amber)}
+.pill-boss{background:rgba(255,85,85,.12);color:var(--red)}
+.pill-xp{background:rgba(139,127,255,.12);color:var(--purple)}
+.pill-gold{background:rgba(245,166,35,.12);color:var(--amber)}
+.pill-done{background:rgba(31,214,138,.12);color:var(--green)}
+.btn{font-family:inherit;cursor:pointer;transition:all .15s;border-radius:7px;font-size:12px;letter-spacing:.06em;min-height:34px}
+.btn-primary{background:rgba(74,158,255,.1);border:0.5px solid rgba(74,158,255,.35);color:var(--blue);padding:7px 14px}
+.btn-primary:hover{background:rgba(74,158,255,.18)}
+.btn-ghost{background:transparent;border:0.5px solid var(--border);color:var(--muted);padding:6px 12px}
+.btn-ghost:hover{color:var(--text);border-color:rgba(74,158,255,.3)}
+.btn-danger{background:rgba(255,85,85,.08);border:0.5px solid rgba(255,85,85,.3);color:var(--red);padding:4px 8px;font-size:9px}
+.btn-danger:hover{background:rgba(255,85,85,.15)}
+.btn:disabled{opacity:.45;cursor:not-allowed;filter:none}
+input,textarea,select{font-family:inherit;background:var(--s3);border:1px solid var(--border);border-radius:7px;color:var(--text);font-size:13px;padding:9px 11px;outline:none;transition:border-color .2s,box-shadow .2s}
+input:focus,textarea:focus,select:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(74,158,255,.16)}
+select option{background:var(--s2)}
+.modal-bg{display:none;position:fixed;inset:0;background:rgba(8,8,14,.88);z-index:500;align-items:center;justify-content:center}
+.modal-bg.open{display:flex}
+.modal{background:var(--s1);border:0.5px solid rgba(74,158,255,.25);border-radius:14px;padding:1.5rem;width:420px;max-width:92vw;max-height:calc(100dvh - 24px);overflow:auto}
+.modal-title{font-size:10px;color:var(--blue);letter-spacing:.12em;margin-bottom:16px}
+.field{margin-bottom:12px}
+.field label{font-size:11px;color:var(--muted);letter-spacing:.06em;display:block;margin-bottom:6px}
+.field input,.field select,.field textarea{width:100%}
+.field-row{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.setup-bg{position:fixed;inset:0;background:var(--bg);z-index:1000;display:flex;align-items:center;justify-content:center;padding:16px}
+.setup-card{background:var(--s1);border:0.5px solid rgba(74,158,255,.25);border-radius:18px;padding:1.75rem;width:620px;max-width:100%;max-height:calc(100dvh - 32px);overflow-y:auto;box-shadow:0 28px 90px rgba(0,0,0,.2)}
+.setup-header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:13px}
+.setup-eyebrow{font-size:11px;color:var(--blue);letter-spacing:.14em}
+.setup-time{font-size:9px;color:var(--muted);letter-spacing:.08em;white-space:nowrap}
+.setup-progress{height:6px;background:var(--s3);border-radius:3px;overflow:hidden}
+.setup-progress-fill{height:100%;background:var(--green);border-radius:3px;transition:width .4s ease}
+.setup-step{animation:stepFade .25s ease}
+@keyframes stepFade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+.setup-title{font-size:21px;font-weight:650;margin-bottom:6px;line-height:1.25}
+.setup-copy{font-size:11px;color:var(--muted);margin-bottom:16px;line-height:1.55;max-width:56ch}
+.setup-habit-row{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border:0.5px solid var(--border2);border-radius:8px;margin-bottom:6px;cursor:pointer;transition:border-color .15s}
+.setup-habit-row:hover{border-color:var(--border)}
+.setup-habit-row input[type="checkbox"]{width:15px;height:15px;padding:0;margin:0;accent-color:var(--green);cursor:pointer}
+.cls-option{padding:10px 14px;border-radius:8px;cursor:pointer;border:0.5px solid var(--border2);display:flex;justify-content:space-between;align-items:center;transition:all .15s;margin-bottom:7px}
+.cls-option:hover{border-color:var(--border)}
+.cls-option.selected{border-color:rgba(74,158,255,.4);background:rgba(74,158,255,.07)}
+.cls-option .cls-name{font-size:12px;color:var(--text)}
+.cls-option.selected .cls-name{color:var(--blue)}
+.cls-option .cls-desc{font-size:10px;color:var(--muted)}
+.setup-choice-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.setup-choice-grid .cls-option{margin-bottom:0;min-height:62px;align-items:flex-start;flex-direction:column;gap:5px}
+.setup-identity-grid{display:grid;grid-template-columns:minmax(0,1.1fr) minmax(220px,.9fr);gap:16px;align-items:start}
+.setup-compact-select{width:100%;min-height:42px}
+.setup-chip-grid{display:flex;gap:7px;flex-wrap:wrap}
+.setup-chip{border:1px solid var(--border2);background:var(--s2);color:var(--muted);font:inherit;font-size:10px;padding:9px 11px;border-radius:999px;cursor:pointer;transition:border-color .15s,background .15s,color .15s}
+.setup-chip:hover{border-color:var(--border);color:var(--text)}
+.setup-chip.selected{border-color:rgba(74,158,255,.45);background:rgba(74,158,255,.09);color:var(--blue)}
+.setup-sub-label{font-size:9px;color:var(--muted);letter-spacing:.09em;margin:15px 0 8px}
+.setup-card .mode-options{gap:8px}
+.setup-card .mode-option{padding:13px 14px;min-height:96px}
+.setup-card .mode-option .mode-icon{font-size:17px;margin-bottom:5px}
+.setup-card .mode-option .mode-desc{font-size:10px;line-height:1.45}
+.setup-card .mode-option .mode-note{font-size:9px;margin-top:5px}
+.setup-tutor-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.setup-tutor-option{position:relative;display:grid;grid-template-columns:100px 1fr;align-items:center;min-height:180px;padding:12px;border:1px solid var(--border2);border-radius:14px;background:linear-gradient(145deg,var(--s2),var(--s1));color:var(--text);font:inherit;text-align:left;cursor:pointer;overflow:hidden;transition:border-color .18s,transform .18s,box-shadow .18s}
+.setup-tutor-option:hover{border-color:var(--border);transform:translateY(-1px)}
+.setup-tutor-option.selected{border-color:rgba(74,158,255,.52);box-shadow:0 0 0 3px rgba(74,158,255,.1)}
+.setup-tutor-option::after{content:'SELECTED';position:absolute;right:10px;top:9px;font-size:7px;letter-spacing:.1em;color:var(--blue);opacity:0}
+.setup-tutor-option.selected::after{opacity:1}
+.setup-tutor-option img{width:94px;height:158px;object-fit:contain;object-position:center bottom;image-rendering:pixelated;align-self:end;filter:drop-shadow(0 10px 14px rgba(0,0,0,.28))}
+.setup-tutor-name,.setup-tutor-role,.setup-tutor-desc{display:block}
+.setup-tutor-name{font-size:16px;font-weight:700;margin-bottom:5px}
+.setup-tutor-role{font-size:9px;color:var(--blue);letter-spacing:.09em;margin-bottom:7px}
+.setup-tutor-desc{font-size:10px;line-height:1.5;color:var(--muted)}
+.setup-own-card{margin-top:12px;padding:14px;border:1px dashed var(--border);border-radius:12px;background:var(--s2)}
+.setup-summary{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:16px 0}
+.setup-summary-item{padding:12px;background:var(--s2);border:1px solid var(--border2);border-radius:10px}
+.setup-summary-label{font-size:10px;color:var(--muted);margin-bottom:4px}
+.setup-summary-value{font-size:13px;font-weight:650;color:var(--text)}
+.google-btn{width:100%;min-height:46px;display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#202124;border:1px solid #dadce0;border-radius:9px;font-family:inherit;font-size:13px;font-weight:650;cursor:pointer}
+.google-btn:hover{background:#f8f9fa;border-color:#c7c9cc}
+.google-btn:disabled{opacity:.55;cursor:not-allowed}
+.google-mark{font-family:Arial,sans-serif;font-size:18px;font-weight:700;color:#4285f4}
+.auth-message{font-size:12px;line-height:1.55;margin-top:10px;color:var(--muted);text-align:center}
+.account-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.account-avatar{width:42px;height:42px;border-radius:50%;background:var(--s3);display:flex;align-items:center;justify-content:center;overflow:hidden;font-weight:700}
+.tutor-settings-layout{display:grid;grid-template-columns:118px minmax(0,1fr);gap:16px;align-items:center}
+.tutor-settings-portrait{width:118px;height:150px;object-fit:contain;object-position:center bottom;image-rendering:pixelated;filter:drop-shadow(0 10px 16px rgba(0,0,0,.28))}
+.tutor-switches{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}
+.tutor-switch{border:1px solid var(--border2);background:var(--s2);color:var(--muted);font:inherit;font-size:9px;padding:8px 12px;border-radius:999px;cursor:pointer}
+.tutor-switch.selected{border-color:var(--blue);color:var(--blue);background:rgba(74,158,255,.08)}
+.tutor-guide-card{display:grid;grid-template-columns:150px minmax(0,1fr);gap:20px;align-items:center;min-height:220px;overflow:hidden}
+.tutor-guide-card img{width:150px;height:210px;object-fit:contain;object-position:center bottom;image-rendering:pixelated;filter:drop-shadow(0 12px 18px rgba(0,0,0,.28))}
+.tutor-guide-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+
+.tutorial-overlay{position:fixed;inset:0;z-index:12000;pointer-events:auto;touch-action:pan-y;font-family:'Fixedsys Excelsior 3.01','Fixedsys','Terminal','Cascadia Code','SFMono-Regular',Consolas,monospace;font-synthesis:none}
+.tutorial-overlay[hidden]{display:none}
+.tutorial-overlay::before{content:'';position:absolute;inset:0;background:transparent;transition:background .18s}
+.tutorial-overlay.no-target::before{background:rgba(4,6,10,.78)}
+.tutorial-spotlight{position:fixed;border:2px solid var(--blue);border-radius:14px;box-shadow:0 0 0 9999px rgba(4,6,10,.76),0 0 34px rgba(74,158,255,.34);pointer-events:none;transition:top .22s,left .22s,width .22s,height .22s;z-index:1}
+.tutorial-guide{position:fixed;bottom:18px;display:flex;align-items:flex-end;gap:10px;width:min(620px,calc(100vw - 36px));z-index:2;pointer-events:none}
+.tutorial-guide.guide-top{top:18px;bottom:auto;align-items:flex-start}
+.tutorial-guide.side-right{right:18px;flex-direction:row}
+.tutorial-guide.side-left{left:18px;flex-direction:row-reverse}
+.tutorial-coach-wrap{flex:0 0 180px;height:310px;display:flex;align-items:flex-end;justify-content:center;animation:tutorIdle 3.4s ease-in-out infinite;transform-origin:center bottom}
+.tutorial-coach{width:180px;height:310px;object-fit:contain;object-position:center bottom;image-rendering:pixelated;filter:drop-shadow(0 16px 20px rgba(0,0,0,.46));user-select:none}
+@keyframes tutorIdle{0%,100%{transform:translateY(0) rotate(-.3deg)}50%{transform:translateY(-5px) rotate(.3deg)}}
+.tutorial-bubble{position:relative;pointer-events:auto;touch-action:pan-y;overscroll-behavior:contain;flex:1;min-width:0;background:var(--s1);border:1px solid rgba(74,158,255,.55);border-radius:14px;padding:17px;box-shadow:0 18px 50px rgba(0,0,0,.38);color:var(--text)}
+.tutorial-bubble::after{content:'';position:absolute;bottom:38px;border:9px solid transparent}
+.tutorial-guide.side-right .tutorial-bubble::after{right:-18px;border-left-color:rgba(74,158,255,.55)}
+.tutorial-guide.side-left .tutorial-bubble::after{left:-18px;border-right-color:rgba(74,158,255,.55)}
+.tutorial-close{position:absolute;right:9px;top:8px;border:0;background:transparent;color:var(--muted);font:inherit;font-size:16px;cursor:pointer;padding:4px 7px}
+.tutorial-kicker{font-size:8px;color:var(--blue);letter-spacing:.13em;margin-bottom:8px}
+.tutorial-title{font-size:17px;line-height:1.25;margin:0 28px 7px 0;outline:none}
+.tutorial-copy{font-size:11px;line-height:1.65;color:var(--muted);margin:0;min-height:38px}
+.tutorial-controls{display:flex;align-items:center;gap:7px;margin-top:14px}
+.tutorial-controls .btn{font-size:9px}
+.tutorial-controls .tutorial-next{margin-left:auto}
+body.tutorial-open{overflow:hidden}
+@media(prefers-reduced-motion:reduce){.tutorial-coach-wrap{animation:none}.tutorial-spotlight{transition:none}}
+@media(max-width:600px){
+  .setup-card{padding:1.25rem}.setup-identity-grid,.setup-tutor-grid,.setup-choice-grid,.setup-summary{grid-template-columns:1fr}.setup-tutor-option{min-height:150px;grid-template-columns:86px 1fr}.setup-tutor-option img{width:80px;height:132px}.setup-card .mode-options{grid-template-columns:1fr}
+  .tutor-settings-layout,.tutor-guide-card{grid-template-columns:86px minmax(0,1fr);gap:12px}.tutor-settings-portrait{width:86px;height:120px}.tutor-guide-card img{width:86px;height:145px}
+  .tutorial-guide{bottom:8px;width:calc(100vw - 16px);gap:0}.tutorial-guide.guide-top{top:8px;bottom:auto}.tutorial-guide.side-right{right:8px}.tutorial-guide.side-left{left:8px}
+  .tutorial-coach-wrap{flex-basis:112px;height:205px}.tutorial-coach{width:112px;height:205px}.tutorial-bubble{padding:14px}.tutorial-title{font-size:14px}.tutorial-copy{font-size:10px}.tutorial-controls{flex-wrap:wrap}.tutorial-controls .tutorial-next{margin-left:auto}
+}
+@media(max-height:620px){.tutorial-coach-wrap{height:190px;flex-basis:118px}.tutorial-coach{height:190px;width:118px}.tutorial-bubble{max-height:58vh;overflow:auto}}
+.ach-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:8px}
+.ach-card{padding:12px 10px;border-radius:10px;text-align:center;border:0.5px solid var(--border2);transition:border-color .2s;cursor:default}
+.ach-card:hover{border-color:var(--border)}
+.ach-card.locked{opacity:.35}
+.ach-icon{width:30px;height:30px;border-radius:50%;margin:0 auto 7px;display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:600}
+.ach-name{font-size:10px;color:var(--text);line-height:1.3;margin-bottom:2px;font-weight:500}
+.ach-desc{font-size:9px;color:var(--muted);line-height:1.4}
+.ach-xp{font-size:9px;margin-top:5px}
+.rS{color:#8b7fff}.rA{color:#f5a623}.rB{color:#1fd68a}.rC{color:#4a9eff}
+.ach-icon.rS{background:rgba(139,127,255,.15)}
+.ach-icon.rA{background:rgba(245,166,35,.15)}
+.ach-icon.rB{background:rgba(31,214,138,.15)}
+.ach-icon.rC{background:rgba(74,158,255,.15)}
+.ach-card.rS-card{border-color:rgba(139,127,255,.18)}
+.ach-card.rA-card{border-color:rgba(245,166,35,.18)}
+.ach-card.rB-card{border-color:rgba(31,214,138,.18)}
+.ach-card.rC-card{border-color:rgba(74,158,255,.18)}
+.quest-card{background:var(--s1);border:0.5px solid var(--border2);border-radius:10px;padding:1rem;margin-bottom:8px;transition:border-color .2s}
+.quest-card:hover{border-color:var(--border)}
+.area-item{margin-bottom:11px}
+.area-item:last-child{margin-bottom:0}
+.area-top{display:flex;justify-content:space-between;margin-bottom:4px}
+.area-name-row{display:flex;align-items:center;gap:6px}
+.area-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.toast-container{position:fixed;bottom:20px;right:20px;display:flex;flex-direction:column;gap:6px;z-index:9000}
+.toast{background:var(--s2);border-radius:8px;padding:8px 14px;font-size:11px;animation:slideIn .3s ease;border-left:2px solid var(--blue);max-width:260px}
+.toast.xp{border-left-color:var(--purple);color:var(--purple)}
+.toast.ach{border-left-color:var(--amber);color:var(--amber)}
+.toast.lvl{border-left-color:var(--green);color:var(--green)}
+@keyframes slideIn{from{opacity:0;transform:translateX(60px)}to{opacity:1;transform:translateX(0)}}
+.arch-bar{background:var(--purple);border-radius:2px 2px 0 0;transition:height .3s;cursor:pointer}
+.debuff-row{display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:0.5px solid var(--border2)}
+.debuff-row:last-child{border-bottom:none}
+.debuff-icon{width:22px;height:22px;border-radius:4px;background:rgba(255,85,85,.1);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-size:11px}
+.filters{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:14px}
+.filt{background:none;border:0.5px solid var(--border2);color:var(--muted);font-family:inherit;font-size:9px;letter-spacing:.08em;padding:5px 10px;border-radius:5px;cursor:pointer;transition:all .15s}
+.filt.active{background:rgba(74,158,255,.1);border-color:rgba(74,158,255,.35);color:var(--blue)}
+::-webkit-scrollbar{width:3px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--dim);border-radius:2px}
+.avatar img{width:100%;height:100%;object-fit:cover;border-radius:50%}
+.lvl-big{font-size:44px;font-weight:600;color:var(--text);line-height:1;text-align:center;padding:6px 0}
+.lvl-title{font-size:10px;color:var(--purple);text-align:center;letter-spacing:.1em;margin-top:4px}
+.divider{height:0.5px;background:var(--border2);margin:10px 0}
+.section-title{font-size:20px;font-weight:600;margin-bottom:4px}
+.section-sub{font-size:13px;color:var(--muted);margin-bottom:16px}
+.skill-area-card{background:var(--s1);border:0.5px solid var(--border2);border-radius:10px;padding:1rem;margin-bottom:10px}
+.habit-line{display:flex;justify-content:space-between;align-items:center;padding:5px 0;border-bottom:0.5px solid var(--border2)}
+.habit-line:last-child{border-bottom:none}
+.page{position:relative;z-index:1}
+body::after{content:'';position:fixed;inset:0;pointer-events:none;z-index:0;opacity:0;transition:opacity .6s ease}
+body[data-theme]::after{opacity:1}
+
+body[data-theme="cyber-blue"]::after{
+  background:
+    linear-gradient(rgba(74,158,255,.05) 1px,transparent 1px),
+    linear-gradient(90deg,rgba(74,158,255,.05) 1px,transparent 1px),
+    radial-gradient(ellipse at 0% 100%,rgba(74,158,255,.07) 0%,transparent 50%),
+    radial-gradient(ellipse at 100% 0%,rgba(139,127,255,.06) 0%,transparent 50%);
+  background-size:40px 40px,40px 40px,100% 100%,100% 100%;
+  animation:cyberGrid 20s linear infinite}
+@keyframes cyberGrid{
+  from{background-position:0 0,0 0,center,center}
+  to{background-position:40px 40px,40px 40px,center,center}}
+
+body[data-theme="matrix-green"]::after{
+  background:
+    repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,255,136,.015) 3px,rgba(0,255,136,.015) 4px),
+    radial-gradient(ellipse at 50% 105%,rgba(0,255,136,.12) 0%,transparent 55%),
+    radial-gradient(ellipse at 50% -5%,rgba(0,255,136,.06) 0%,transparent 40%);
+  animation:matrixPulse 5s ease-in-out infinite}
+@keyframes matrixPulse{0%,100%{opacity:.7}50%{opacity:1}}
+
+body[data-theme="sunset-pink"]::after{
+  background:linear-gradient(
+    180deg,
+    rgba(88,28,135,.28) 0%,
+    rgba(124,45,18,.18) 45%,
+    rgba(236,72,153,.22) 100%)}
+
+body[data-theme="midnight-purple"]::after{
+  background:
+    radial-gradient(ellipse at 15% 25%,rgba(139,92,246,.16) 0%,transparent 45%),
+    radial-gradient(ellipse at 85% 75%,rgba(192,132,252,.11) 0%,transparent 45%),
+    radial-gradient(ellipse at 50% 50%,rgba(109,40,217,.08) 0%,transparent 65%);
+  animation:nebulaPulse 9s ease-in-out infinite alternate}
+@keyframes nebulaPulse{from{opacity:.55}to{opacity:1}}
+
+body[data-theme="crimson-red"]::after{
+  background:
+    radial-gradient(ellipse at 50% 115%,rgba(220,38,38,.28) 0%,rgba(220,38,38,.06) 40%,transparent 65%),
+    radial-gradient(ellipse at 15% 100%,rgba(255,85,85,.14) 0%,transparent 35%),
+    radial-gradient(ellipse at 85% 100%,rgba(255,85,85,.14) 0%,transparent 35%);
+  animation:emberGlow 4s ease-in-out infinite alternate}
+@keyframes emberGlow{from{opacity:.6}to{opacity:1}}
+
+body[data-theme="gold-luxe"]::after{
+  background:
+    radial-gradient(ellipse at 50% -8%,rgba(251,191,36,.2) 0%,transparent 52%),
+    radial-gradient(ellipse at 15% 0%,rgba(251,191,36,.09) 0%,transparent 38%),
+    radial-gradient(ellipse at 85% 0%,rgba(251,191,36,.09) 0%,transparent 38%),
+    linear-gradient(180deg,rgba(251,191,36,.06) 0%,transparent 35%);
+  animation:goldShimmer 6s ease-in-out infinite alternate}
+@keyframes goldShimmer{from{opacity:.45}to{opacity:1}}
+.coach-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:10px;margin-bottom:10px}
+.coach-item{background:var(--s2);border:0.5px solid var(--border2);border-radius:10px;padding:14px;position:relative;transition:border-color .2s}
+.coach-item.selectable{cursor:pointer}
+.coach-item.selectable:hover{border-color:var(--border)}
+.coach-item.active-coach{border-color:rgba(139,127,255,.5);background:rgba(139,127,255,.07)}
+.coach-item.coach-locked{opacity:.4}
+.coach-emoji{font-size:30px;margin-bottom:8px;line-height:1}
+.coach-name{font-size:12px;font-weight:600;margin-bottom:3px}
+.coach-style{font-size:10px;color:var(--muted);margin-bottom:7px;line-height:1.4}
+.coach-buff-tag{font-size:10px;color:var(--green);margin-bottom:6px}
+.coach-lock-info{font-size:9px;color:var(--dim);margin-top:5px}
+.coach-quote-box{background:var(--s3);border-left:2px solid var(--purple);border-radius:0 6px 6px 0;padding:10px 14px;font-size:11px;color:var(--text);line-height:1.65;font-style:italic}
+.coach-bond-tag{font-size:9px;color:var(--amber);margin-top:4px}
+/* Level-up overlay */
+.lvlup-overlay{position:fixed;inset:0;z-index:9998;background:rgba(139,127,255,.4);display:flex;align-items:center;justify-content:center;pointer-events:none;opacity:0;transition:opacity .4s ease}
+.lvlup-overlay.show{opacity:1}
+.lvlup-text{font-size:72px;font-weight:700;color:#fff;text-shadow:0 0 40px #8b7fff,0 0 80px #8b7fff,0 0 120px #8b7fff;letter-spacing:.08em;animation:lvlPop .5s cubic-bezier(.17,.67,.56,1.47)}
+@keyframes lvlPop{from{transform:scale(.4);opacity:0}to{transform:scale(1);opacity:1}}
+/* Stat flash */
+@keyframes statFlash{0%,100%{filter:brightness(1)}50%{filter:brightness(2.2)}}
+.sbar-fill.flash{animation:statFlash .5s ease}
+/* Gear */
+.gear-piece-row{display:flex;align-items:center;justify-content:space-between;padding:5px 8px;border-radius:6px;background:var(--s3);gap:8px}
+/* Skill tree */
+.skill-chain{display:flex;align-items:flex-start;gap:2px;flex-wrap:wrap;margin-top:8px;overflow-x:auto;padding-bottom:4px}
+.skill-node{display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer;min-width:44px}
+.skill-node-dot{width:30px;height:30px;border-radius:50%;border:1.5px solid var(--border);display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600;transition:all .2s;background:var(--s3);color:var(--muted)}
+.skill-node-dot.unlocked{background:rgba(139,127,255,.2);border-color:var(--purple);color:var(--purple)}
+.skill-node-dot.available{cursor:pointer}
+.skill-node-dot.available:hover{background:rgba(139,127,255,.15)}
+.skill-node-line{width:16px;height:1.5px;background:var(--border2);flex-shrink:0;margin-top:15px}
+.skill-node-label{font-size:8px;color:var(--muted);text-align:center;max-width:44px;line-height:1.3;word-break:break-word}
+/* Rune card */
+.rune-card{background:var(--s2);border:0.5px solid var(--border2);border-radius:10px;padding:12px;text-align:center;transition:border-color .2s}
+.rune-card.active-rune{border-color:rgba(139,127,255,.5);background:rgba(139,127,255,.08)}
+
+/* Page slide transitions */
+.page.slide-in-right{animation:slideInRight 0.25s cubic-bezier(0.4,0,0.2,1) forwards}
+.page.slide-in-left{animation:slideInLeft 0.25s cubic-bezier(0.4,0,0.2,1) forwards}
+.page.slide-out-right{animation:slideOutRight 0.2s cubic-bezier(0.4,0,0.2,1) forwards}
+.page.slide-out-left{animation:slideOutLeft 0.2s cubic-bezier(0.4,0,0.2,1) forwards}
+@keyframes slideInRight{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:translateX(0)}}
+@keyframes slideInLeft{from{opacity:0;transform:translateX(-40px)}to{opacity:1;transform:translateX(0)}}
+@keyframes slideOutRight{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(40px)}}
+@keyframes slideOutLeft{from{opacity:1;transform:translateX(0)}to{opacity:0;transform:translateX(-40px)}}
+
+/* Navbar button glow underline */
+.nav-btn{position:relative;overflow:hidden}
+.nav-btn::after{content:'';position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:0;height:2px;background:var(--blue);border-radius:2px;transition:width 0.25s cubic-bezier(0.4,0,0.2,1);box-shadow:0 0 8px var(--blue)}
+.nav-btn.active::after{width:70%}
+
+/* Navbar ripple */
+.nav-ripple{position:absolute;border-radius:50%;background:rgba(0,212,255,0.25);transform:scale(0);animation:navRipple 0.5s ease-out forwards;pointer-events:none}
+@keyframes navRipple{to{transform:scale(4);opacity:0}}
+
+/* Navbar press + active glow */
+.nav-btn:active{transform:scale(0.93)}
+.nav-btn.active{color:var(--blue);text-shadow:0 0 10px rgba(0,212,255,0.5)}
+
+/* AXIOM — Scan lines */
+.axiom-active #scanline-overlay{display:block}
+#scanline-overlay{display:none;position:fixed;inset:0;z-index:9996;pointer-events:none;background:repeating-linear-gradient(0deg,transparent,transparent 3px,rgba(0,212,255,0.018) 3px,rgba(0,212,255,0.018) 4px);animation:scanDrift 12s linear infinite}
+@keyframes scanDrift{0%{background-position:0 0}100%{background-position:0 200px}}
+
+/* AXIOM — Button electric flicker */
+.axiom-active .btn:hover{animation:axiomFlicker 0.15s steps(1) 3;box-shadow:0 0 8px rgba(0,212,255,0.6),0 0 2px #fff}
+@keyframes axiomFlicker {
+  0%   { opacity: 1;   filter: brightness(1); }
+  20%  { opacity: 0.5; filter: brightness(2.5) hue-rotate(15deg); }
+  40%  { opacity: 1;   filter: brightness(1.8); }
+  60%  { opacity: 0.6; filter: brightness(3) hue-rotate(-10deg); }
+  80%  { opacity: 1;   filter: brightness(1.5); }
+  100% { opacity: 1;   filter: brightness(1); }
+}
+
+/* AXIOM — Segmented progress bars */
+.axiom-active .sbar-fill {
+  background-image: repeating-linear-gradient(
+    90deg,
+    transparent 0px,
+    transparent 5px,
+    rgba(0,0,0,0.35) 5px,
+    rgba(0,0,0,0.35) 7px
+  ) !important;
+  background-size: 14px 100% !important;
+  animation: axiomDataStream 0.6s steps(6) infinite !important;
+}
+@keyframes axiomDataStream {
+  from { background-position: 0 0; }
+  to   { background-position: 42px 0; }
+}
+
+/* AXIOM — Card border arc flash */
+.axiom-arc-flash{animation:arcFlash 0.3s ease forwards !important}
+@keyframes arcFlash{0%{border-color:rgba(0,212,255,0.2);box-shadow:none}30%{border-color:#00d4ff;box-shadow:0 0 12px rgba(0,212,255,0.6),inset 0 0 8px rgba(0,212,255,0.1)}60%{border-color:rgba(0,212,255,0.6);box-shadow:0 0 6px rgba(0,212,255,0.3)}100%{border-color:rgba(0,212,255,0.2);box-shadow:none}}
+
+/* AXIOM — Digital glitch number */
+.axiom-glitch{animation:digitalGlitch 0.4s steps(2) forwards}
+@keyframes digitalGlitch{0%{opacity:1;transform:translateX(0) skewX(0deg);filter:none}20%{opacity:0.7;transform:translateX(-3px) skewX(-5deg);filter:hue-rotate(90deg) brightness(2)}40%{opacity:1;transform:translateX(3px) skewX(3deg);filter:hue-rotate(-90deg)}60%{opacity:0.8;transform:translateX(-1px) skewX(2deg);filter:brightness(1.5)}80%{opacity:1;transform:translateX(1px) skewX(-1deg);filter:none}100%{opacity:1;transform:translateX(0) skewX(0deg);filter:none}}
+
+/* PHANTOM — Green phosphor glow on text, breathes in/out */
+.phantom-active .card-label,
+.phantom-active .nav-btn.active,
+.phantom-active h2,
+.phantom-active .logo {
+  animation: phantomPhosphor 3s ease-in-out infinite;
+}
+@keyframes phantomPhosphor {
+  0%,100% { text-shadow: 0 0 4px rgba(0,255,100,0.4), 0 0 8px rgba(0,255,100,0.2); }
+  50%      { text-shadow: 0 0 10px rgba(0,255,100,0.8), 0 0 20px rgba(0,255,100,0.4), 0 0 40px rgba(0,255,100,0.15); }
+}
+
+/* PHANTOM — Cursor trail on cards */
+.phantom-trail {
+  position: fixed;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: rgba(0,255,100,0.7);
+  box-shadow: 0 0 8px rgba(0,255,100,0.9);
+  pointer-events: none;
+  z-index: 9999;
+  animation: phantomTrailFade 0.6s ease forwards;
+}
+@keyframes phantomTrailFade {
+  from { opacity: 0.8; transform: scale(1); }
+  to   { opacity: 0;   transform: scale(0.2); }
+}
+
+/* PHANTOM — Decode animation (letters scramble then resolve) */
+.phantom-decode {
+  animation: none;
+  color: #00ff64 !important;
+  text-shadow: 0 0 8px rgba(0,255,100,0.8) !important;
+  transition: color 0.3s;
+}
+
+/* PHANTOM — Random character flicker in background */
+.phantom-flicker-char {
+  position: fixed;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  color: rgba(0,255,100,0.08);
+  pointer-events: none;
+  z-index: 1;
+  animation: phantomCharFade 1.5s ease forwards;
+}
+@keyframes phantomCharFade {
+  0%   { opacity: 0; }
+  20%  { opacity: 1; }
+  80%  { opacity: 0.6; }
+  100% { opacity: 0; }
+}
+
+/* PHANTOM — Card hover green aura */
+.phantom-active .card:hover {
+  border-color: rgba(0,255,100,0.3) !important;
+  box-shadow: 0 0 16px rgba(0,255,100,0.08), inset 0 0 12px rgba(0,255,100,0.03) !important;
+  transition: box-shadow 0.3s, border-color 0.3s;
+}
+
+/* PHANTOM — Subtle edge vignette */
+.phantom-active::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 9995;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse at 0% 50%, rgba(0,255,100,0.04) 0%, transparent 50%),
+    radial-gradient(ellipse at 100% 50%, rgba(0,255,100,0.04) 0%, transparent 50%),
+    radial-gradient(ellipse at 50% 0%, rgba(0,255,100,0.03) 0%, transparent 40%),
+    radial-gradient(ellipse at 50% 100%, rgba(0,255,100,0.03) 0%, transparent 40%);
+}
+
+/* Display mode picker (Settings) */
+.mode-options{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:600px){.mode-options{grid-template-columns:1fr}}
+.mode-option{width:100%;font-family:inherit;color:inherit;border:1px solid var(--border2);border-radius:12px;padding:18px 16px;cursor:pointer;text-align:left;transition:all .15s;background:var(--s2)}
+.mode-option:hover{border-color:var(--border)}
+.mode-option.selected{border-color:var(--blue);background:rgba(74,158,255,.07);box-shadow:0 0 0 3px rgba(74,158,255,.1)}
+.mode-option .mode-icon{font-size:22px;margin-bottom:8px;line-height:1}
+.mode-option .mode-name{font-size:13px;font-weight:700;letter-spacing:.08em;margin-bottom:6px;color:var(--muted)}
+.mode-option.selected .mode-name{color:var(--blue)}
+.mode-option .mode-desc{font-size:12px;color:var(--muted);line-height:1.55}
+.mode-option .mode-note{font-size:10px;color:var(--dim);line-height:1.5;margin-top:8px}
+
+/* Gaming home: identity and level first, action surfaces underneath */
+.game-profile-strip{display:grid;grid-template-columns:minmax(280px,.72fr) minmax(0,1.28fr);gap:12px;margin-bottom:12px}
+.game-profile-card{min-height:124px;padding:18px 20px;position:relative;overflow:hidden}
+.game-profile-card::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(135deg,rgba(74,158,255,.035),transparent 58%)}
+.profile-identity-main{display:flex;align-items:center;gap:13px;position:relative;z-index:1}.profile-identity-main .avatar{width:48px;height:48px;font-size:17px}
+.profile-name{font-size:16px;font-weight:750;line-height:1.2}.profile-class{font-size:9px;color:var(--blue);margin-top:4px;letter-spacing:.06em}
+.profile-mini-stats{display:flex;gap:7px;flex-wrap:wrap;margin-top:13px;position:relative;z-index:1}.profile-mini-stat{display:flex;align-items:baseline;gap:6px;padding:5px 8px;border:1px solid var(--border2);border-radius:7px;background:rgba(255,255,255,.018)}
+.profile-mini-stat span{font-size:8px;color:var(--dim);letter-spacing:.08em}.profile-mini-stat strong{font-size:11px;color:var(--text)}
+.level-summary-main{display:grid;grid-template-columns:auto minmax(0,1fr);gap:17px;align-items:center;position:relative;z-index:1}
+.level-summary-number{font-size:43px;font-weight:850;line-height:.9;color:var(--text);letter-spacing:-.05em}.level-summary-label{font-size:8px;color:var(--dim);letter-spacing:.12em;margin-top:7px;text-align:center}
+.level-summary-title{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:9px}.level-summary-title strong{font-size:11px;color:var(--purple);letter-spacing:.08em}
+.level-summary-total{font-size:9px;color:var(--muted);white-space:nowrap}.level-summary-total b{font-size:11px;color:var(--text);font-weight:650}
+.game-home-split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.06fr);gap:12px;align-items:stretch}
+.game-command-card{min-height:500px;padding:20px;position:relative;overflow:hidden}
+.game-command-card::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(135deg,rgba(74,158,255,.035),transparent 44%,rgba(139,127,255,.025))}
+.game-card-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:14px;position:relative;z-index:1}
+.game-card-kicker{font-size:10px;color:var(--blue);letter-spacing:.14em;text-transform:uppercase}
+.game-card-title{font-size:18px;font-weight:700;margin-top:5px;letter-spacing:.02em}
+.game-card-subtitle{font-size:11px;color:var(--muted);line-height:1.55;margin-top:4px}
+.character-stage{height:390px;display:flex;align-items:flex-end;justify-content:center;position:relative;margin:2px 0 0;border-radius:14px;overflow:hidden;background:radial-gradient(circle at 50% 72%,rgba(74,158,255,.14),transparent 38%),linear-gradient(180deg,rgba(74,158,255,.025),rgba(8,8,14,.38));border:1px solid var(--border2)}
+.character-stage::before{content:'';position:absolute;width:190px;height:30px;bottom:14px;border-radius:50%;background:rgba(0,0,0,.46);filter:blur(8px)}
+.character-stage::after{content:'';position:absolute;inset:0;pointer-events:none;background:linear-gradient(90deg,rgba(74,158,255,.018) 1px,transparent 1px),linear-gradient(rgba(74,158,255,.014) 1px,transparent 1px);background-size:26px 26px;mask-image:linear-gradient(to bottom,transparent,black 24%,black 82%,transparent)}
+.pixel-character{height:360px;aspect-ratio:365/892;position:relative;z-index:1;filter:drop-shadow(0 12px 16px rgba(0,0,0,.42));animation:characterBreath 4.8s ease-in-out infinite;transform-origin:50% 100%;will-change:transform}
+.pixel-character.feminine{aspect-ratio:522/1522}
+.pixel-character img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;image-rendering:pixelated;pointer-events:none;user-select:none}
+.character-stance,.character-rig{position:absolute;inset:0;will-change:transform}.character-stance{transform-origin:50% 84%}.character-rig{transform-origin:50% 72%;transform:translate(var(--body-x,0px),var(--body-y,0px)) rotate(var(--body-r,0deg))}
+.character-head-layer{position:absolute;inset:0;transform-origin:50% 24%;transform:translate(var(--look-x,0px),var(--look-y,0px)) rotate(var(--look-r,0deg)) scale(1.003);will-change:transform}
+.character-eyes{position:absolute;inset:0;transform-origin:50% 20%;transform:translate(var(--eye-x,0px),var(--eye-y,0px)) scaleY(var(--blink-scale,1));will-change:transform}
+.character-eye{position:absolute;width:3px;height:3px;background:#18223c;border-radius:1px;box-shadow:0 0 3px rgba(74,158,255,.8)}
+.pixel-character.masculine .eye-left{left:39.4%;top:19.7%}.pixel-character.masculine .eye-right{left:58.7%;top:19.7%}
+.pixel-character.feminine .eye-left{left:39.3%;top:19.3%}.pixel-character.feminine .eye-right{left:61.1%;top:19.3%}
+.pixel-character.is-blinking{--blink-scale:.08}.pixel-character.is-idle-gesture .character-stance{animation:characterStanceShift 2.35s cubic-bezier(.4,0,.2,1)}
+@keyframes characterBreath{0%,100%{transform:translateY(3px) scaleY(1)}48%{transform:translateY(1px) scaleY(1.003)}52%{transform:translateY(1px) scaleY(1.003)}}
+@keyframes characterStanceShift{0%,100%{transform:translateX(0) rotate(0)}22%{transform:translateX(-2px) rotate(-.45deg)}56%{transform:translateX(-2px) rotate(-.45deg)}78%{transform:translateX(1px) rotate(.18deg)}}
+.character-stage.has-aura{box-shadow:inset 0 0 42px rgba(74,158,255,.13),0 0 24px rgba(74,158,255,.08)}
+.character-stage.has-visor .character-eye{width:8px;height:2px;margin-left:-2px;background:var(--blue);box-shadow:0 0 8px var(--blue)}
+.character-level-pill{font-size:9px;color:var(--purple);border:1px solid rgba(139,127,255,.22);background:rgba(139,127,255,.08);padding:4px 7px;border-radius:999px}
+.radial-stat{--stat-color:var(--blue);--angle:0deg;--dot-y:0px;position:absolute;z-index:3;width:118px;padding:8px 9px;border:1px solid color-mix(in srgb,var(--stat-color) 23%,transparent);border-radius:8px;background:rgba(8,8,14,.78);box-shadow:0 0 15px color-mix(in srgb,var(--stat-color) 6%,transparent);backdrop-filter:blur(4px)}
+.radial-stat .radial-label{display:block;font-size:8px;color:var(--dim);letter-spacing:.12em}.radial-stat strong{display:block;font-size:18px;line-height:1.1;color:var(--stat-color);margin-top:3px;text-shadow:0 0 12px color-mix(in srgb,var(--stat-color) 28%,transparent)}
+.radial-meter{height:3px;background:var(--s3);border-radius:99px;overflow:hidden;margin-top:6px}.radial-meter span{display:block;height:100%;width:0;background:var(--stat-color);border-radius:99px;transition:width .28s ease}
+.radial-stat::after{content:'';position:absolute;top:50%;width:68px;border-top:1px solid color-mix(in srgb,var(--stat-color) 72%,transparent);opacity:.82}.radial-stat::before{content:'';position:absolute;width:6px;height:6px;border-radius:50%;top:calc(50% + var(--dot-y));background:var(--stat-color);box-shadow:0 0 8px var(--stat-color);transform:translate(-50%,-50%)}
+.radial-stat.left::after{left:100%;transform-origin:left center;transform:rotate(var(--angle))}.radial-stat.left::before{left:calc(100% + 65px)}
+.radial-stat.right{text-align:right}.radial-stat.right::after{right:100%;transform-origin:right center;transform:rotate(var(--angle))}.radial-stat.right::before{left:-65px}
+.radial-hp{--stat-color:var(--red);--angle:16deg;--dot-y:18px;left:16px;top:48px}.radial-focus{--stat-color:var(--purple);left:16px;top:151px}.radial-energy{--stat-color:var(--amber);--angle:-16deg;--dot-y:-18px;left:16px;bottom:47px}
+.radial-social{--stat-color:var(--green);--angle:-16deg;--dot-y:18px;right:16px;top:77px}.radial-finance{--stat-color:var(--blue);--angle:16deg;--dot-y:-18px;right:16px;bottom:77px}
+.today-plan-progress{display:flex;align-items:center;gap:9px;margin-top:10px}.today-plan-progress-track{height:5px;flex:1;background:var(--s3);border-radius:99px;overflow:hidden}.today-plan-progress-fill{height:100%;background:linear-gradient(90deg,var(--blue),var(--purple));border-radius:99px;transition:width .25s ease}
+.today-plan-list{display:flex;flex-direction:column;gap:7px;position:relative;z-index:1;max-height:450px;overflow:auto;padding-right:3px}
+.today-plan-row{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;padding:11px;border:1px solid var(--border2);background:rgba(255,255,255,.018);border-radius:10px;transition:border-color .15s,background .15s,transform .15s}
+.today-plan-row:hover{border-color:var(--border);background:rgba(74,158,255,.035);transform:translateY(-1px)}
+.today-plan-row.done{opacity:.62}.today-plan-row.done .today-plan-text{text-decoration:line-through;color:var(--dim)}
+.today-plan-text{font-size:12px;line-height:1.4;color:var(--text)}
+.today-plan-time{font-size:9px;color:var(--blue);margin-top:3px}
+.today-plan-kind{font-size:8px;letter-spacing:.08em;color:var(--dim);padding:3px 6px;border:1px solid var(--border2);border-radius:999px;text-transform:uppercase}
+.today-plan-kind.bonus{color:var(--amber);border-color:rgba(245,166,35,.25)}
+.today-plan-empty{padding:34px 16px;text-align:center;border:1px dashed var(--border);border-radius:12px;color:var(--muted);font-size:11px;line-height:1.65}
+.today-plan-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:13px;position:relative;z-index:1}
+.focus-link{background:none;border:0;color:var(--blue);font-family:inherit;font-size:10px;font-weight:600;cursor:pointer;padding:6px 0}
+.focus-link:hover{text-decoration:underline}
+.status-alert{display:none;margin-top:9px;padding:8px 10px;border-radius:8px;border:1px solid rgba(255,85,85,.2);background:rgba(255,85,85,.055);font-size:9px;color:var(--red)}
+
+/* Plan page */
+.plan-tabs{display:flex;gap:5px;padding:4px;background:var(--s2);border:1px solid var(--border2);border-radius:10px;width:max-content;margin-bottom:12px}
+.plan-tab{font:inherit;font-size:10px;letter-spacing:.08em;color:var(--muted);background:transparent;border:0;border-radius:7px;padding:8px 14px;cursor:pointer}
+.plan-tab.active{background:var(--s3);color:var(--blue);box-shadow:0 1px 6px rgba(0,0,0,.18)}
+.plan-panel{display:none}.plan-panel.active{display:block}
+.plan-page-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap}
+.plan-task-composer{display:grid;grid-template-columns:90px minmax(0,1fr) auto;gap:6px;margin-top:8px}.plan-task-composer input{min-width:0}
+
+/* Character choices and wardrobe */
+.avatar-style-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px;margin-top:8px}
+.avatar-style-option{font:inherit;color:inherit;background:var(--s2);border:1px solid var(--border2);border-radius:11px;padding:10px;cursor:pointer;text-align:center;transition:.15s}
+.avatar-style-option:hover{border-color:var(--border)}.avatar-style-option.selected{border-color:var(--blue);background:rgba(74,158,255,.07);box-shadow:0 0 0 3px rgba(74,158,255,.08)}
+.avatar-style-option img{height:100px;max-width:100%;object-fit:contain;image-rendering:pixelated;display:block;margin:0 auto 5px;filter:drop-shadow(0 5px 6px rgba(0,0,0,.25))}
+.avatar-style-option span{font-size:10px;letter-spacing:.06em;color:var(--muted)}.avatar-style-option.selected span{color:var(--blue)}
+.avatar-shop-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:9px}
+.avatar-shop-item{border:1px solid var(--border2);border-radius:10px;padding:12px;background:var(--s2)}
+.avatar-shop-preview{height:72px;border-radius:8px;background:radial-gradient(circle,rgba(74,158,255,.12),transparent 68%);display:flex;align-items:center;justify-content:center;font-size:27px;margin-bottom:9px}
+.sfx-setting{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid var(--border2);border-radius:10px;background:var(--s2)}
+
+@media(max-width:920px){.game-home-split{grid-template-columns:1fr}.game-command-card{min-height:auto}.today-plan-list{max-height:540px}.character-stage{height:370px}.pixel-character{height:340px}}
+@media(max-width:700px){.game-profile-strip{grid-template-columns:1fr}.game-profile-card{min-height:auto}.level-summary-main{grid-template-columns:62px minmax(0,1fr)}.level-summary-number{font-size:36px}}
+@media(max-width:600px){.game-command-card{padding:15px}.avatar-style-options{grid-template-columns:1fr 1fr}.today-plan-row{grid-template-columns:auto 1fr}.today-plan-kind{grid-column:2;justify-self:start}.plan-task-composer{grid-template-columns:88px minmax(0,1fr)}.plan-task-composer .btn{grid-column:1/-1;width:100%}.character-stage{height:350px}.pixel-character{height:322px}.radial-stat{width:90px;padding:7px}.radial-stat::after{width:46px}.radial-stat.left::before{left:calc(100% + 44px)}.radial-stat.right::before{left:-44px}.radial-stat strong{font-size:15px}.radial-hp,.radial-focus,.radial-energy{left:7px}.radial-social,.radial-finance{right:7px}.radial-hp{top:42px}.radial-focus{top:142px}.radial-energy{bottom:42px}.radial-social{top:70px}.radial-finance{bottom:70px}}
+@media(max-width:430px){.profile-mini-stats{gap:5px}.profile-mini-stat{padding:4px 6px}.character-stage{height:324px}.pixel-character{height:298px}.radial-stat{width:76px;background:rgba(8,8,14,.86)}.radial-stat::after{width:33px}.radial-stat.left::before{left:calc(100% + 31px)}.radial-stat.right::before{left:-31px}.radial-stat strong{font-size:14px}.radial-stat .radial-label{font-size:7px}}
+@media(prefers-reduced-motion:reduce){.pixel-character,.pixel-character.is-idle-gesture .character-stance{animation:none!important}.character-rig,.character-head-layer,.character-eyes{transform:none!important}}
+
+/* Accessible interaction states */
+button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,[tabindex]:focus-visible{
+  outline:3px solid var(--blue);outline-offset:3px}
+.cls-option{width:100%;font-family:inherit;color:inherit;text-align:left;background:transparent}
+.focus-only{display:none !important}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+
+/* ─── MINIMALIST display mode — light, calm, brand-grade. Visual only. ───
+   Palette colors come from MINIMAL_THEMES in app.js via CSS variables,
+   including --accent-soft (tint) and --shadow-rgb (shadow base color). */
+body.minimal-mode{font-family:-apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',Roboto,'Inter',sans-serif}
+body.minimal-mode::before{display:none}
+body.minimal-mode::after{display:none}
+body.minimal-mode #bg-canvas,
+body.minimal-mode #scanline-overlay{display:none !important}
+body.minimal-mode .game-only{display:none !important}
+body.minimal-mode .focus-only{display:revert !important}
+body.minimal-mode #plan-panel-week{display:none !important}
+body.minimal-mode #plan-panel-goals{display:block !important}
+body.minimal-mode .topbar-right{display:none !important}
+/* loud motion off (micro-interactions are re-enabled selectively below) */
+body.minimal-mode .pulse{animation:none;box-shadow:none}
+body.minimal-mode .nav-ripple{display:none}
+body.minimal-mode .page.slide-in-right,body.minimal-mode .page.slide-in-left,
+body.minimal-mode .page.slide-out-right,body.minimal-mode .page.slide-out-left{animation:none}
+body.minimal-mode .lvlup-overlay{display:none}
+body.minimal-mode .sbar-fill,body.minimal-mode .xpbar-fill{animation:none !important;background-image:none !important}
+body.minimal-mode .sbar-fill.flash{animation:none}
+/* hide RPG-only sections */
+body.minimal-mode #rune-shop-card{display:none}
+/* topbar */
+body.minimal-mode .topbar{background:var(--s1);border-bottom:1px solid var(--border2);height:58px;padding:0 28px}
+body.minimal-mode .logo{color:var(--text);font-weight:700}
+body.minimal-mode .logo .focus-only{font-weight:500;letter-spacing:.08em}
+body.minimal-mode .nav-btn{color:var(--muted);border-radius:999px;padding:8px 14px;font-size:12px;font-weight:600;letter-spacing:.04em;overflow:visible;transition:background .15s ease,color .15s ease,transform .12s ease}
+body.minimal-mode .nav-btn:hover{background:var(--s3);color:var(--text)}
+body.minimal-mode .nav-btn:active{transform:scale(.96)}
+body.minimal-mode .nav-btn.active{background:var(--s3);color:var(--text);text-shadow:none}
+body.minimal-mode .nav-btn::after{display:none}
+/* cards — white, soft rounded, layered elevation */
+body.minimal-mode .card,body.minimal-mode .quest-card,body.minimal-mode .skill-area-card,
+body.minimal-mode .setup-card,body.minimal-mode .modal{
+  background:var(--s1);border:1px solid var(--border2);border-radius:18px;
+  box-shadow:0 1px 2px rgba(var(--shadow-rgb,28,25,23),.04),0 8px 24px rgba(var(--shadow-rgb,28,25,23),.05)}
+body.minimal-mode .card:hover{border-color:var(--border2)}
+body.minimal-mode .quest-card{transition:transform .2s ease,box-shadow .2s ease}
+body.minimal-mode .quest-card:hover{border-color:var(--border2);transform:translateY(-2px);box-shadow:0 2px 4px rgba(var(--shadow-rgb,28,25,23),.05),0 12px 32px rgba(var(--shadow-rgb,28,25,23),.08)}
+body.minimal-mode .skill-area-card{border-color:var(--border2) !important}
+body.minimal-mode #page-home{max-width:980px;padding-top:32px;padding-bottom:48px}
+body.minimal-mode #page-home .card{padding:22px 24px;margin-bottom:14px}
+body.minimal-mode #min-hero{padding:26px 28px;position:relative}
+body.minimal-mode .min-hero-date{font-size:11px;font-weight:650;color:var(--muted);letter-spacing:.08em;text-transform:uppercase;margin-bottom:7px}
+body.minimal-mode .min-hero-title{font-size:29px;font-weight:750;color:var(--text);line-height:1.15;letter-spacing:-.02em}
+body.minimal-mode .min-hero-msg{font-size:14px;color:var(--muted);margin-top:8px;line-height:1.55}
+body.minimal-mode .min-hero-msg.done{color:var(--green);font-weight:600}
+body.minimal-mode .min-hero-count{font-size:13px;color:var(--muted);white-space:nowrap;font-weight:650;font-variant-numeric:tabular-nums}
+body.minimal-mode .min-seg-bar{display:flex;gap:4px;flex:1;min-width:120px}
+body.minimal-mode .min-seg{flex:1;height:8px;border-radius:4px;background:var(--s3);transition:background .35s ease}
+body.minimal-mode .min-seg.filled{background:var(--green)}
+body.minimal-mode .focus-card-title{font-size:18px;font-weight:750;color:var(--text);letter-spacing:-.015em}
+body.minimal-mode .focus-card-subtitle{font-size:13px;color:var(--muted);line-height:1.55;margin-top:4px}
+body.minimal-mode .focus-section{padding-top:18px;margin-top:18px;border-top:1px solid var(--border2)}
+body.minimal-mode .focus-section:first-of-type{padding-top:0;margin-top:18px;border-top:0}
+body.minimal-mode .focus-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:6px}
+body.minimal-mode .focus-section-title{font-size:12px;font-weight:700;color:var(--muted);letter-spacing:.05em;text-transform:uppercase}
+body.minimal-mode .focus-action-row{display:flex;align-items:center;gap:13px;min-height:48px;padding:9px 10px;margin:0 -10px;border-radius:12px;transition:background .15s ease}
+body.minimal-mode .focus-action-row:hover{background:var(--s2)}
+body.minimal-mode .focus-action-main{flex:1;min-width:0;font-size:14px;color:var(--text);line-height:1.45;transition:color .2s ease}
+body.minimal-mode .focus-action-meta{font-size:12px;color:var(--muted);white-space:nowrap;font-variant-numeric:tabular-nums}
+body.minimal-mode .focus-empty{padding:28px 18px;text-align:center;background:var(--s2);border:1px dashed var(--border);border-radius:16px}
+body.minimal-mode .focus-empty-title{font-size:15px;font-weight:700;color:var(--text)}
+body.minimal-mode .focus-empty-copy{font-size:13px;color:var(--muted);margin:6px 0 16px;line-height:1.5}
+body.minimal-mode .focus-inline-actions{display:flex;align-items:center;justify-content:center;gap:8px;flex-wrap:wrap}
+body.minimal-mode .focus-link{background:none;border:0;color:var(--blue);font-family:inherit;font-size:12px;font-weight:650;cursor:pointer;padding:6px 0}
+body.minimal-mode .focus-link:hover{text-decoration:underline}
+body.minimal-mode .chk:disabled{opacity:.35;cursor:not-allowed}
+body.minimal-mode .focus-week-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-top:16px}
+body.minimal-mode .focus-week-stat{padding:16px;background:var(--s2);border:1px solid var(--border2);border-radius:14px}
+body.minimal-mode .focus-week-value{font-size:26px;font-weight:750;color:var(--text);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+body.minimal-mode .focus-week-label{font-size:12px;color:var(--muted);margin-top:4px}
+body.minimal-mode .focus-progress-areas{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:14px}
+body.minimal-mode .focus-area-item{padding:15px;background:var(--s2);border:1px solid var(--border2);border-radius:14px}
+body.minimal-mode .card-label{font-size:12px;letter-spacing:.05em;text-transform:uppercase;font-weight:700;margin-bottom:14px}
+body.minimal-mode .section-title{font-weight:750;letter-spacing:-.02em}
+/* buttons — pill, one strong accent, tactile press */
+body.minimal-mode .btn{border-radius:999px;font-weight:650;letter-spacing:.04em;transition:transform .12s ease,filter .15s ease,background .15s ease,border-color .15s ease}
+body.minimal-mode .btn:active{transform:scale(.96)}
+body.minimal-mode .btn-primary{background:var(--blue);border:1px solid var(--blue);color:#fff;padding:9px 18px}
+body.minimal-mode .btn-primary:hover{background:var(--blue);filter:brightness(1.08)}
+body.minimal-mode .btn-ghost{background:var(--s3);border:1px solid transparent;color:var(--text)}
+body.minimal-mode .btn-ghost:hover{background:var(--s2);border-color:var(--border);color:var(--text)}
+body.minimal-mode .btn-danger{background:rgba(192,91,91,.1);border:1px solid transparent;color:var(--red)}
+/* inputs */
+body.minimal-mode input,body.minimal-mode textarea,body.minimal-mode select{
+  background:var(--s2);border:1px solid var(--border2);border-radius:10px;color:var(--text)}
+body.minimal-mode input:focus,body.minimal-mode textarea:focus,body.minimal-mode select:focus{border-color:var(--blue);box-shadow:0 0 0 3px var(--accent-soft,rgba(0,0,0,.06))}
+body.minimal-mode select option{background:#fff;color:var(--text)}
+/* pills & filters — quiet, iOS segmented feel */
+body.minimal-mode .pill{border-radius:999px;font-weight:600}
+body.minimal-mode .pill-main,body.minimal-mode .pill-side,body.minimal-mode .pill-epic,
+body.minimal-mode .pill-boss,body.minimal-mode .pill-xp,body.minimal-mode .pill-gold{background:var(--s3);color:var(--muted)}
+body.minimal-mode .pill-done{background:rgba(77,158,106,.14);color:var(--green)}
+body.minimal-mode .filt{border-radius:999px;border-color:var(--border2);color:var(--muted);transition:background .15s ease,color .15s ease,border-color .15s ease}
+body.minimal-mode .filt.active{background:var(--text);border-color:var(--text);color:var(--s1)}
+/* progress bars — pastel but clear, smooth fill */
+body.minimal-mode .sbar,body.minimal-mode .xpbar{background:var(--s3)}
+body.minimal-mode .sbar-fill{transition:width .55s cubic-bezier(.22,1,.36,1)}
+body.minimal-mode .area-dot,body.minimal-mode .arch-bar,body.minimal-mode .sbar-fill{filter:saturate(.75)}
+/* checkboxes — bigger tap target, satisfying pop on completion */
+body.minimal-mode .chk{border-color:var(--dim);border-radius:7px;width:20px;height:20px;border-width:1.5px;transition:transform .15s ease,background .2s ease,border-color .2s ease}
+body.minimal-mode .chk:hover{border-color:var(--green);transform:scale(1.06)}
+body.minimal-mode .chk:active{transform:scale(.86)}
+body.minimal-mode .chk.done{background:var(--green);border-color:var(--green);animation:minChkPop .35s cubic-bezier(.2,1.8,.5,1)}
+@keyframes minChkPop{0%{transform:scale(.5)}55%{transform:scale(1.18)}100%{transform:scale(1)}}
+/* modal & toasts */
+body.minimal-mode .modal-bg{background:rgba(var(--shadow-rgb,28,25,23),.35)}
+body.minimal-mode .toast{background:var(--s1);border-radius:12px;box-shadow:0 8px 28px rgba(var(--shadow-rgb,28,25,23),.14);animation:minToastIn .3s cubic-bezier(.22,1,.36,1)}
+@keyframes minToastIn{from{opacity:0;transform:translateY(10px) scale(.97)}to{opacity:1;transform:translateY(0) scale(1)}}
+/* avatar */
+body.minimal-mode .avatar{background:var(--s3);border-color:var(--border);color:var(--text)}
+body.minimal-mode #avatar-preview{background:var(--s3) !important;border-color:var(--border) !important;color:var(--text) !important}
+/* misc chrome */
+body.minimal-mode ::-webkit-scrollbar-thumb{background:var(--dim)}
+body.minimal-mode .coach-quote-box{background:var(--s2);border-left-color:var(--blue);border-radius:0 10px 10px 0}
+body.minimal-mode .cls-option.selected{border-color:var(--blue);background:var(--accent-soft,rgba(0,0,0,.05))}
+body.minimal-mode .coach-item{border-radius:14px}
+body.minimal-mode .coach-item.active-coach{border-color:var(--blue);background:var(--accent-soft,rgba(0,0,0,.05))}
+body.minimal-mode .gear-piece-row{background:var(--s2)}
+body.minimal-mode .debuff-icon{background:rgba(192,91,91,.1)}
+body.minimal-mode .mode-option{border-radius:14px}
+body.minimal-mode .mode-option.selected{border-color:var(--blue);background:var(--accent-soft,rgba(0,0,0,.05));box-shadow:0 0 0 3px var(--accent-soft,rgba(0,0,0,.05))}
+body.minimal-mode #home-overview-grid,body.minimal-mode #page-home .g2{grid-template-columns:1fr}
+/* greeting hero chip (rendered by JS in minimal mode only) */
+body.minimal-mode .min-streak-chip{display:flex;align-items:center;gap:7px;background:var(--accent-soft,rgba(0,0,0,.05));color:var(--blue);font-size:12px;font-weight:700;padding:8px 14px;border-radius:999px;white-space:nowrap}
+body.minimal-mode .min-streak-dot{width:7px;height:7px;border-radius:50%;background:var(--blue)}
+/* day-complete confetti — one gentle burst, once per day */
+.min-confetti{position:absolute;left:50%;top:60%;width:0;height:0;pointer-events:none}
+.min-confetti-piece{position:absolute;width:7px;height:11px;border-radius:2px;opacity:0;animation:minConfetti 1.15s cubic-bezier(.2,.6,.35,1) forwards}
+.min-confetti-piece.c0{background:var(--green)}
+.min-confetti-piece.c1{background:var(--blue)}
+.min-confetti-piece.c2{background:var(--amber)}
+.min-confetti-piece.c3{background:var(--pink)}
+@keyframes minConfetti{0%{opacity:1;transform:translate(0,0) rotate(0)}100%{opacity:0;transform:translate(var(--tx,0),-150px) rotate(var(--rot,180deg))}}
+/* palette picker (Settings, minimal mode) */
+.palette-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+@media(max-width:600px){.palette-options{grid-template-columns:1fr}}
+.palette-option{font-family:inherit;display:flex;flex-direction:column;align-items:flex-start;gap:8px;padding:14px;border:1px solid var(--border2);border-radius:14px;background:var(--s2);cursor:pointer;text-align:left;transition:border-color .15s ease,box-shadow .15s ease}
+.palette-option:hover{border-color:var(--border)}
+.palette-option.selected{border-color:var(--blue);box-shadow:0 0 0 3px var(--accent-soft,rgba(0,0,0,.06))}
+.palette-swatches{display:flex;gap:5px}
+.palette-swatches span{width:22px;height:22px;border-radius:50%;border:1px solid rgba(0,0,0,.1)}
+.palette-name{font-size:13px;font-weight:700;color:var(--text)}
+.palette-desc{font-size:11px;color:var(--muted);line-height:1.4}
+/* reduced motion: strip minimal micro-interactions too */
+@media (prefers-reduced-motion: reduce){
+  body.minimal-mode .chk,body.minimal-mode .btn,body.minimal-mode .nav-btn,body.minimal-mode .sbar-fill,
+  body.minimal-mode .min-seg,body.minimal-mode .focus-action-row,body.minimal-mode .quest-card,body.minimal-mode .filt{transition:none !important;animation:none !important;transform:none !important}
+  body.minimal-mode .chk.done,body.minimal-mode .toast{animation:none !important}
+  .min-confetti-piece{display:none}
+}
+
+/* Responsive desktop/web layout */
+@media(max-width:1050px){
+  .topbar{height:auto;min-height:58px;padding:8px 14px;align-items:flex-start;gap:10px}
+  .topbar>div:first-child{min-width:0;flex:1;flex-wrap:wrap;gap:8px !important}
+  .nav{max-width:100%;overflow-x:auto;padding-bottom:4px}
+  .topbar-right{gap:10px;flex-wrap:wrap;justify-content:flex-end}
+  .g3{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:720px){
+  .page{padding:12px}
+  .g3,.g2{grid-template-columns:1fr}
+  .topbar{position:relative;display:block}
+  .topbar-right{margin-top:8px;justify-content:flex-start}
+  .logo{padding:4px 2px}
+  body.minimal-mode .topbar{padding:10px 14px}
+  body.minimal-mode #page-home{padding-top:18px}
+  body.minimal-mode #page-home .card{padding:18px}
+  body.minimal-mode .focus-week-grid,body.minimal-mode .focus-progress-areas{grid-template-columns:1fr}
+  .field-row{grid-template-columns:1fr}
+  .toast-container{left:12px;right:12px;bottom:12px}
+  .toast{max-width:none}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
+  #bg-canvas,#scanline-overlay{display:none !important}
+}
+</style>
+</head>
+<body>
+<canvas id="bg-canvas" style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:0;pointer-events:none;"></canvas>
+<div id="scanline-overlay"></div>
+
+<!-- SETUP WIZARD -->
+<div class="setup-bg" id="setup" role="dialog" aria-modal="true" aria-label="Kairo setup" aria-describedby="setup-bar-label">
+  <div class="setup-card">
+    <div class="setup-header">
+      <div class="setup-eyebrow">KAIRO // SETUP</div>
+      <div class="setup-time">ABOUT 2 MIN · GOOGLE SIGN-IN LAST</div>
+    </div>
+    <div class="setup-progress" id="setup-progress" role="progressbar" aria-label="Setup progress" aria-valuemin="1" aria-valuemax="6" aria-valuenow="1"><div class="setup-progress-fill" id="setup-bar" style="width:16.7%"></div></div>
+    <div id="setup-bar-label" style="font-size:9px;color:var(--muted);margin:7px 0 19px;letter-spacing:.06em">STEP 1 OF 6</div>
+
+    <div class="setup-step" data-step="0">
+      <h1 class="setup-title" tabindex="-1">What would make Kairo useful?</h1>
+      <div class="setup-copy">Choose one. We’ll tailor your first action around it.</div>
+      <div class="setup-choice-grid" id="purpose-options">
+        <button type="button" class="cls-option selected" data-purpose="consistency" aria-pressed="true"><span class="cls-name">Build consistency</span><span class="cls-desc">Repeat small actions</span></button>
+        <button type="button" class="cls-option" data-purpose="focus" aria-pressed="false"><span class="cls-name">Focus better</span><span class="cls-desc">Protect your attention</span></button>
+        <button type="button" class="cls-option" data-purpose="goals" aria-pressed="false"><span class="cls-name">Finish goals</span><span class="cls-desc">See the next step</span></button>
+        <button type="button" class="cls-option" data-purpose="balance" aria-pressed="false"><span class="cls-name">Create balance</span><span class="cls-desc">Care for every area</span></button>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="1" style="display:none">
+      <h1 class="setup-title" tabindex="-1">Make it yours</h1>
+      <div class="setup-copy">A name, a starter character, and a role. Change any of them later.</div>
+      <div class="setup-identity-grid">
+        <div>
+          <div class="field"><label for="setup-name">PLAYER NAME</label><input type="text" id="setup-name" maxlength="48" autocomplete="nickname" placeholder="Player" style="width:100%" /></div>
+          <div class="field" style="margin-top:12px"><label for="setup-class">ROLE</label>
+            <select class="setup-compact-select" id="setup-class">
+              <option value="Builder">Builder</option><option value="Creator">Creator</option><option value="Athlete">Athlete</option>
+              <option value="Scholar">Scholar</option><option value="Entrepreneur">Entrepreneur</option><option value="Wildcard">Wildcard</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>STARTER CHARACTER</label>
+          <div class="avatar-style-options" id="setup-avatar-options">
+            <button type="button" class="avatar-style-option selected" data-presentation="masculine" onclick="selectSetupPresentation('masculine')" aria-pressed="true"><img src="assets/kairo-avatar-masculine.png" alt="Masculine starter character" /><span>BUZZ CUT</span></button>
+            <button type="button" class="avatar-style-option" data-presentation="feminine" onclick="selectSetupPresentation('feminine')" aria-pressed="false"><img src="assets/kairo-avatar-feminine.png" alt="Feminine starter character" /><span>HAIR BUN</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="2" style="display:none">
+      <h1 class="setup-title" tabindex="-1">Choose your guide</h1>
+      <div class="setup-copy">They’ll give you a one-minute tour after sign-in and stay available in both modes.</div>
+      <div class="setup-tutor-grid" id="setup-tutor-options">
+        <button type="button" class="setup-tutor-option selected" data-tutor="david" onclick="selectSetupTutor('david')" aria-pressed="true">
+          <img src="assets/kairo-tutor-david.png" alt="" draggable="false" />
+          <span><span class="setup-tutor-name">David</span><span class="setup-tutor-role">CALM STRATEGIST</span><span class="setup-tutor-desc">Direct, composed, and focused on the next useful move.</span></span>
+        </button>
+        <button type="button" class="setup-tutor-option" data-tutor="eva" onclick="selectSetupTutor('eva')" aria-pressed="false">
+          <img src="assets/kairo-tutor-eva.png" alt="" draggable="false" />
+          <span><span class="setup-tutor-name">Eva</span><span class="setup-tutor-role">WARM STRATEGIST</span><span class="setup-tutor-desc">Clear, encouraging, and good at making complex things feel simple.</span></span>
+        </button>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="3" style="display:none">
+      <h1 class="setup-title" tabindex="-1">Pick one priority</h1>
+      <div class="setup-copy">This only changes what Kairo surfaces first.</div>
+      <div class="setup-chip-grid" id="focus-options" role="group" aria-label="Starting priority">
+        <button type="button" class="setup-chip selected" data-focus="career" aria-pressed="true">Career</button>
+        <button type="button" class="setup-chip" data-focus="body" aria-pressed="false">Body</button>
+        <button type="button" class="setup-chip" data-focus="mind" aria-pressed="false">Mind</button>
+        <button type="button" class="setup-chip" data-focus="finance" aria-pressed="false">Finance</button>
+        <button type="button" class="setup-chip" data-focus="creative" aria-pressed="false">Creative</button>
+        <button type="button" class="setup-chip" data-focus="social" aria-pressed="false">Social</button>
+        <button type="button" class="setup-chip" data-focus="" aria-pressed="false">Keep it balanced</button>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="4" style="display:none">
+      <h1 class="setup-title" tabindex="-1">Choose your rhythm</h1>
+      <div class="setup-copy">When are you most likely to check in?</div>
+      <div class="setup-chip-grid" id="schedule-options" role="group" aria-label="Check-in rhythm">
+        <button type="button" class="setup-chip selected" data-schedule="morning" aria-pressed="true">Morning</button>
+        <button type="button" class="setup-chip" data-schedule="workday" aria-pressed="false">Work or study</button>
+        <button type="button" class="setup-chip" data-schedule="evening" aria-pressed="false">Evening</button>
+        <button type="button" class="setup-chip" data-schedule="flexible" aria-pressed="false">Flexible</button>
+      </div>
+      <div class="setup-sub-label">STARTING VIEW</div>
+      <div class="mode-options">
+        <button type="button" class="mode-option selected" id="setup-mode-adventure" onclick="selectSetupMode('adventure')" aria-pressed="true">
+          <div class="mode-icon">⚡</div><div class="mode-name">ADVENTURE</div>
+          <div class="mode-desc">Levels, gear, rewards, and playful feedback.</div>
+          <div class="mode-note">Your actions power the game layer.</div>
+        </button>
+        <button type="button" class="mode-option" id="setup-mode-focus" onclick="selectSetupMode('focus')" aria-pressed="false">
+          <div class="mode-icon">○</div><div class="mode-name">MINIMALIST</div>
+          <div class="mode-desc">A calm workspace with the same habits and goals.</div>
+          <div class="mode-note">Switch anytime. Nothing is deleted.</div>
+        </button>
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="5" style="display:none">
+      <h1 class="setup-title" tabindex="-1">Choose one small win</h1>
+      <div class="setup-copy">We picked two ideas for you. Keep one, both, or write your own.</div>
+      <div id="setup-habits"></div>
+      <div class="setup-own-card">
+        <label for="setup-own-habit" style="font-size:10px;color:var(--muted);display:block;margin-bottom:7px">MY OWN FIRST ACTION · OPTIONAL</label>
+        <input id="setup-own-habit" maxlength="100" placeholder="Example: Write for 10 minutes after breakfast" style="width:100%" />
+      </div>
+    </div>
+
+    <div class="setup-step" data-step="6" style="display:none">
+      <div class="setup-title" id="setup-final-title" tabindex="-1">Your Kairo is ready</div>
+      <div class="setup-copy" id="setup-final-copy">You built the starting system. Sign in to save it, then your guide will show you around.</div>
+      <div class="setup-summary" id="setup-summary"></div>
+      <button type="button" class="google-btn" id="google-signin-btn" onclick="beginGoogleSignIn()"><span class="google-mark">G</span> Save with Google</button>
+      <div class="auth-message" id="setup-auth-message" role="status" aria-live="polite">Your Google password is never shared with Kairo.</div>
+      <button type="button" class="focus-link" id="setup-start-over" style="display:block;margin:12px auto 0" onclick="restartOnboarding()">Start over</button>
+    </div>
+
+    <div style="display:flex;gap:8px;margin-top:20px">
+      <button class="btn btn-ghost" id="setup-back" style="display:none;padding:12px 16px" onclick="setupBack()">← BACK</button>
+      <button class="btn btn-primary" id="setup-next" style="flex:1;padding:12px;font-size:11px" onclick="setupNext()">CONTINUE →</button>
+    </div>
+  </div>
+</div>
+
+<!-- INTERACTIVE TUTORIAL -->
+<div class="tutorial-overlay no-target" id="tutorial-overlay" role="dialog" aria-modal="true" aria-labelledby="tutorial-title" aria-describedby="tutorial-copy" hidden>
+  <div class="tutorial-spotlight" id="tutorial-spotlight" aria-hidden="true" hidden></div>
+  <div class="tutorial-guide side-right" id="tutorial-guide">
+    <div class="tutorial-bubble">
+      <button class="tutorial-close" type="button" onclick="pauseTutorial()" aria-label="Close and continue later">×</button>
+      <div class="tutorial-kicker" id="tutorial-step-label">STEP 1 OF 8</div>
+      <h2 class="tutorial-title" id="tutorial-title" tabindex="-1">Welcome to Kairo</h2>
+      <p class="tutorial-copy" id="tutorial-copy"></p>
+      <div class="tutorial-controls">
+        <button class="btn btn-ghost" type="button" id="tutorial-back" onclick="previousTutorialStep()">← BACK</button>
+        <button class="btn btn-ghost" type="button" id="tutorial-skip" onclick="skipTutorial()">SKIP TOUR</button>
+        <button class="btn btn-primary tutorial-next" type="button" id="tutorial-next" onclick="nextTutorialStep()">NEXT →</button>
+      </div>
+    </div>
+    <div class="tutorial-coach-wrap"><img class="tutorial-coach" id="tutorial-coach-image" src="assets/kairo-tutor-david.png" alt="David, your Kairo guide" draggable="false" /></div>
+  </div>
+</div>
+
+<!-- TOPBAR -->
+<div class="topbar">
+  <div style="display:flex;align-items:center;gap:20px">
+    <div class="logo">KAIRO <span style="color:var(--dim)">//</span> <span class="game-only" style="color:var(--dim);font-weight:300">turn life into a game</span><span class="focus-only" style="color:var(--dim);font-weight:400">focus on what matters</span></div>
+    <nav class="nav" aria-label="Primary navigation">
+      <button class="nav-btn active" data-page="home" onclick="addNavRipple(this);navigateTo('home')"><span class="game-only">HOME</span><span class="focus-only">TODAY</span></button>
+      <button class="nav-btn" data-page="quests" onclick="addNavRipple(this);navigateTo('quests')"><span class="game-only">PLAN</span><span class="focus-only">GOALS</span></button>
+      <button class="nav-btn game-only" data-page="achievements" onclick="addNavRipple(this);navigateTo('achievements')">ACHIEVEMENTS</button>
+      <button class="nav-btn" data-page="skills" onclick="addNavRipple(this);navigateTo('skills')"><span class="game-only">SKILLS</span><span class="focus-only">HABITS</span></button>
+      <button class="nav-btn" data-page="coach" onclick="addNavRipple(this);navigateTo('coach')"><span class="game-only">COACH</span><span class="focus-only">GUIDE</span></button>
+      <button class="nav-btn game-only" data-page="shop" onclick="addNavRipple(this);navigateTo('shop')">SHOP</button>
+      <button class="nav-btn" data-page="archive" onclick="addNavRipple(this);navigateTo('archive')"><span class="game-only">ARCHIVE</span><span class="focus-only">PROGRESS</span></button>
+      <button class="nav-btn" data-page="settings" onclick="addNavRipple(this);navigateTo('settings')">SETTINGS</button>
+    </nav>
+  </div>
+  <div class="topbar-right">
+    <div class="sys purple"><span class="game-only">STREAK </span><span class="focus-only">RHYTHM </span><b id="top-streak">0</b>d</div>
+    <div class="sys purple game-only">LV <b id="top-level">1</b><span id="top-faction-badge"></span></div>
+    <div class="sys amber game-only">GOLD <b id="top-gold">0</b></div>
+    <div class="sys game-only" id="top-boost" style="display:none;color:var(--green)">⚡ <b id="top-boost-mult">2x</b> XP</div>
+    <div class="sys focus-only" id="top-focus-summary">TODAY <b id="top-today-done">0/0</b></div>
+    <div class="online game-only"><div class="pulse"></div>ONLINE</div>
+  </div>
+</div>
+
+<!-- HOME PAGE -->
+<div class="page active" id="page-home">
+  <div class="card g1" id="min-hero" style="display:none"></div>
+
+  <div class="game-profile-strip game-only" id="game-profile-strip">
+    <section class="card game-profile-card" aria-label="Character identity">
+      <div class="game-card-kicker" style="margin-bottom:12px">Character profile</div>
+      <div class="profile-identity-main">
+        <div class="avatar" id="char-avatar">K</div>
+        <div><div class="profile-name" id="char-name">Player</div><div class="profile-class" id="char-class">Builder</div></div>
+      </div>
+      <div class="profile-mini-stats">
+        <div class="profile-mini-stat"><span>GOALS DONE</span><strong id="stat-quests">0</strong></div>
+        <div class="profile-mini-stat"><span>ACHIEVEMENTS</span><strong id="stat-achs">0 / 32</strong></div>
+      </div>
+    </section>
+
+    <section class="card game-profile-card" aria-label="Level and progress">
+      <div class="game-card-kicker" style="margin-bottom:12px">Level &amp; progress</div>
+      <div class="level-summary-main">
+        <div><div class="level-summary-number" id="lvl-num">1</div><div class="level-summary-label">LEVEL</div></div>
+        <div>
+          <div class="level-summary-title"><strong id="lvl-title">INITIATE</strong><span class="level-summary-total">TOTAL XP&nbsp; <b id="stat-totalxp">0</b></span></div>
+          <div class="xpbar" style="margin-top:0"><div class="xpbar-fill" id="xpbar-fill" style="width:0%"></div></div>
+          <div class="xp-meta"><span id="xp-cur">0 XP</span><span id="xp-next">LV 2 → 1,000</span></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="game-home-split game-only" id="game-home-command-center">
+    <section class="card game-command-card" aria-labelledby="character-panel-title">
+      <div class="game-card-head">
+        <div>
+          <div class="game-card-kicker">Character matrix</div>
+          <div class="game-card-title" id="character-panel-title">Your Stats</div>
+          <div class="game-card-subtitle">Your character reacts to you while every stat stays visible.</div>
+        </div>
+        <button class="btn btn-ghost" style="font-size:9px" onclick="navigateTo('shop')">WARDROBE</button>
+      </div>
+
+      <div class="character-stage" id="character-stage" role="img" aria-label="Masculine pixel character with a buzz cut, white tank and blue jeans, facing forward">
+        <div class="radial-stat radial-hp left"><span class="radial-label">HP</span><strong id="sv-hp">75</strong><div class="radial-meter"><span class="sbar-fill" id="s-hp"></span></div></div>
+        <div class="radial-stat radial-focus left"><span class="radial-label">FOCUS</span><strong id="sv-focus">75</strong><div class="radial-meter"><span class="sbar-fill" id="s-focus"></span></div></div>
+        <div class="radial-stat radial-energy left"><span class="radial-label">ENERGY</span><strong id="sv-energy">75</strong><div class="radial-meter"><span class="sbar-fill" id="s-energy"></span></div></div>
+        <div class="radial-stat radial-social right"><span class="radial-label">SOCIAL</span><strong id="sv-social">75</strong><div class="radial-meter"><span class="sbar-fill" id="s-social"></span></div></div>
+        <div class="radial-stat radial-finance right"><span class="radial-label">FINANCE</span><strong id="sv-finance">75</strong><div class="radial-meter"><span class="sbar-fill" id="s-finance"></span></div></div>
+        <div class="pixel-character masculine" id="pixel-character">
+          <div class="character-stance">
+            <div class="character-rig" id="character-rig">
+              <img id="character-body-layer" src="assets/kairo-avatar-masculine-body.png" alt="" />
+              <div class="character-head-layer" id="character-head-layer">
+                <img id="character-head-image" src="assets/kairo-avatar-masculine-head.png" alt="" />
+                <div class="character-eyes" id="character-eyes" aria-hidden="true">
+                  <span class="character-eye eye-left"></span><span class="character-eye eye-right"></span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card game-command-card" aria-labelledby="today-plan-title">
+      <div class="game-card-head">
+        <div>
+          <div class="game-card-kicker" id="today-plan-date">Today</div>
+          <div class="game-card-title" id="today-plan-title">Today's Plan</div>
+          <div class="game-card-subtitle">Habits and planned tasks that matter today.</div>
+          <div class="today-plan-progress"><div class="today-plan-progress-track" id="today-plan-progress" role="progressbar" aria-label="Today's completion" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><div class="today-plan-progress-fill" id="today-plan-progress-fill"></div></div><span style="font-size:9px;color:var(--muted)" id="today-plan-progress-label">0/0</span></div>
+        </div>
+        <button class="btn btn-primary" style="font-size:9px" onclick="openPlan('week')">OPEN PLAN</button>
+      </div>
+      <div class="today-plan-list" id="today-plan-list"></div>
+      <div class="status-alert" id="today-status-alert"></div>
+      <div class="today-plan-footer"><span style="font-size:9px;color:var(--dim)">Complete one thing, then choose the next.</span><button class="focus-link" onclick="openPlan('week')">Plan the week →</button></div>
+    </section>
+  </div>
+
+  <div class="card g1 focus-only" id="focus-today-card">
+    <div id="focus-today-list"></div>
+  </div>
+
+  <div class="card g1 focus-only" id="focus-week-card">
+    <div id="focus-week-summary"></div>
+  </div>
+
+</div>
+
+<!-- PLAN PAGE (internal route remains quests for backwards compatibility) -->
+<div class="page" id="page-quests">
+  <div class="plan-page-head">
+    <div>
+      <div class="section-title"><span class="game-only">Plan</span><span class="focus-only">Goals</span></div>
+      <div class="section-sub"><span class="game-only">Shape the week, then act on today's plan</span><span class="focus-only">Turn important outcomes into clear, finishable steps</span></div>
+    </div>
+    <button class="btn btn-primary" id="plan-add-goal" onclick="openModal('quest-modal')">+ ADD GOAL</button>
+  </div>
+  <div class="plan-tabs game-only" role="tablist" aria-label="Plan sections">
+    <button class="plan-tab active" id="plan-tab-week" role="tab" aria-selected="true" aria-controls="plan-panel-week" tabindex="0" onclick="setPlanTab('week')" onkeydown="handlePlanTabKey(event,'week')">WEEK</button>
+    <button class="plan-tab" id="plan-tab-goals" role="tab" aria-selected="false" aria-controls="plan-panel-goals" tabindex="-1" onclick="setPlanTab('goals')" onkeydown="handlePlanTabKey(event,'goals')">GOALS</button>
+  </div>
+  <div class="plan-panel active game-only" id="plan-panel-week" role="tabpanel" aria-labelledby="plan-tab-week"><div class="card g1" id="planner-card"></div></div>
+  <div class="plan-panel" id="plan-panel-goals" role="tabpanel" aria-labelledby="plan-tab-goals">
+    <div class="filters" id="quest-filters">
+      <button class="filt active" onclick="filterQuests('all',this)">ALL</button>
+      <button class="filt" onclick="filterQuests('main',this)"><span class="game-only">MAIN</span><span class="focus-only">MEDIUM</span></button>
+      <button class="filt" onclick="filterQuests('side',this)"><span class="game-only">SIDE</span><span class="focus-only">SMALL</span></button>
+      <button class="filt" onclick="filterQuests('epic',this)"><span class="game-only">EPIC</span><span class="focus-only">LARGE</span></button>
+      <button class="filt" onclick="filterQuests('boss',this)"><span class="game-only">BOSS</span><span class="focus-only">MILESTONE</span></button>
+      <button class="filt" onclick="filterQuests('completed',this)">DONE</button>
+    </div>
+    <div id="quests-board" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:10px"></div>
+  </div>
+</div>
+
+<!-- ACHIEVEMENTS PAGE -->
+<div class="page" id="page-achievements">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px">
+    <div>
+      <div class="section-title"><span id="ach-unlocked-count">0</span> <span style="font-size:14px;font-weight:400;color:var(--muted)">/ 32 unlocked</span></div>
+      <div class="section-sub">Hover for unlock conditions</div>
+    </div>
+    <div class="filters" style="margin-bottom:0">
+      <button class="filt active" onclick="filterAchs('all',this)">ALL</button>
+      <button class="filt" onclick="filterAchs('unlocked',this)" style="color:var(--green)">UNLOCKED</button>
+      <button class="filt" onclick="filterAchs('S',this)" style="color:var(--purple)">S</button>
+      <button class="filt" onclick="filterAchs('A',this)" style="color:var(--amber)">A</button>
+      <button class="filt" onclick="filterAchs('B',this)" style="color:var(--green)">B</button>
+      <button class="filt" onclick="filterAchs('C',this)" style="color:var(--blue)">C</button>
+    </div>
+  </div>
+  <div class="ach-grid" id="ach-grid"></div>
+</div>
+
+<!-- SKILLS PAGE -->
+<div class="page" id="page-skills">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+    <div>
+      <div class="section-title"><span class="game-only">Life Areas & Habits</span><span class="focus-only">Habits</span></div>
+      <div class="section-sub"><span class="game-only">Build habits to level up your life areas</span><span class="focus-only">Build a small rhythm around the life areas that matter</span></div>
+    </div>
+    <button class="btn btn-primary" id="skills-add-habit" onclick="openModal('habit-modal')">+ ADD HABIT</button>
+  </div>
+  <div id="skills-areas"></div>
+</div>
+
+<!-- ARCHIVE PAGE -->
+<div class="page" id="page-archive">
+  <div class="section-title"><span class="game-only">Archive</span><span class="focus-only">Progress</span></div>
+  <div class="section-sub" style="margin-bottom:16px"><span class="game-only">Your history and stats over time</span><span class="focus-only">Notice your rhythm without turning it into a score</span></div>
+  <div class="g3" style="margin-bottom:12px">
+    <div class="card" style="text-align:center"><div style="font-size:11px;color:var(--muted);letter-spacing:.08em;margin-bottom:8px"><span class="game-only">TOTAL XP</span><span class="focus-only">TOTAL CHECK-INS</span></div><div style="font-size:26px;font-weight:600;color:var(--purple)" id="arch-totalxp">0</div></div>
+    <div class="card" style="text-align:center"><div style="font-size:11px;color:var(--muted);letter-spacing:.08em;margin-bottom:8px">GOALS DONE</div><div style="font-size:26px;font-weight:600;color:var(--green)" id="arch-quests">0</div></div>
+    <div class="card" style="text-align:center"><div style="font-size:11px;color:var(--muted);letter-spacing:.08em;margin-bottom:8px">DAYS TRACKED</div><div style="font-size:26px;font-weight:600;color:var(--blue)" id="arch-days">0</div></div>
+  </div>
+  <div class="card g1 focus-only">
+    <div class="focus-card-title">Life areas</div>
+    <div class="focus-card-subtitle">A quiet overview of where your check-ins went during the last seven days.</div>
+    <div class="focus-progress-areas" id="areas-progress"></div>
+  </div>
+  <div class="card g1">
+    <div class="card-label"><span class="game-only">XP EARNED — LAST 30 DAYS</span><span class="focus-only">ACTIVITY — LAST 30 DAYS</span></div>
+    <div id="xp-chart" style="display:flex;align-items:flex-end;gap:3px;height:70px;margin-top:8px"></div>
+  </div>
+  <div class="card g1">
+    <div class="card-label">COMPLETED GOALS</div>
+    <div id="arch-quests-list"></div>
+  </div>
+</div>
+
+<!-- COACH PAGE -->
+<div class="page" id="page-coach">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+    <div>
+      <div class="section-title"><span class="game-only">Coaches</span><span class="focus-only">Your guide</span></div>
+      <div class="section-sub"><span class="game-only">Your tutor teaches Kairo; Adventure coaches shape rewards and XP</span><span class="focus-only">Revisit the tutorial or change who guides you</span></div>
+    </div>
+  </div>
+  <div class="card g1 tutor-guide-card" id="tutor-guide-panel"></div>
+  <div class="game-only">
+    <div class="card g1" id="coach-active-panel"></div>
+    <div class="coach-grid" id="coaches-grid"></div>
+  </div>
+</div>
+
+<!-- SHOP PAGE -->
+<div class="page" id="page-shop">
+  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:8px">
+    <div>
+      <div class="section-title">Shop</div>
+      <div class="section-sub">Spend gold on themes, boosts, and customizations</div>
+    </div>
+    <div style="display:flex;align-items:center;gap:14px">
+      <div style="font-size:11px;color:var(--muted)">YOUR GOLD</div>
+      <div style="font-size:22px;font-weight:600;color:var(--amber)" id="shop-gold">0</div>
+    </div>
+  </div>
+  <div class="card g1" id="boost-section">
+    <div class="card-label">ACTIVE BOOSTS <span id="boost-count">0</span></div>
+    <div id="boost-list"></div>
+  </div>
+  <div id="shop-factions"></div>
+  <div class="card g1">
+    <div class="card-label">XP POTIONS & BOOSTS</div>
+    <div id="shop-potions" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px"></div>
+  </div>
+  <div class="card g1" id="rune-shop-card">
+    <div class="card-label">RUNE STONES <span id="rune-count" style="color:var(--muted);font-size:9px">0/5 active</span></div>
+    <div id="shop-runes" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(155px,1fr));gap:10px"></div>
+  </div>
+  <div class="card g1">
+    <div class="card-label">CHARACTER STYLE <span>PIXEL WARDROBE</span></div>
+    <div class="avatar-shop-grid" id="avatar-shop-grid"></div>
+  </div>
+  <div class="card g1">
+    <div class="card-label">CUSTOMIZATION</div>
+    <div id="shop-customs" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px"></div>
+  </div>
+</div>
+
+<!-- SETTINGS PAGE -->
+<div class="page" id="page-settings">
+  <div class="section-title">Settings</div>
+  <div class="section-sub" style="margin-bottom:16px">Customize your Kairo experience</div>
+
+  <div class="card g1">
+    <div class="card-label">ACCOUNT <span id="account-sync-status">LOCAL</span></div>
+    <div class="account-row">
+      <div class="account-avatar" id="account-avatar">K</div>
+      <div style="flex:1;min-width:180px">
+        <div id="account-name" style="font-size:14px;font-weight:650">Not signed in</div>
+        <div id="account-email" style="font-size:12px;color:var(--muted);margin-top:3px">Sign in to sync your Kairo securely.</div>
+      </div>
+      <button class="btn btn-ghost" id="account-signout-btn" onclick="signOutAccount()" style="display:none">SIGN OUT</button>
+    </div>
+  </div>
+
+  <div class="card g1">
+    <div class="card-label">EXPERIENCE MODE</div>
+    <div class="mode-options">
+      <button type="button" class="mode-option" id="mode-opt-adventure" onclick="setExperienceMode('adventure')" aria-pressed="false">
+        <div class="mode-icon">⚡</div>
+        <div class="mode-name">ADVENTURE MODE</div>
+        <div class="mode-desc">The complete RPG layer: XP, levels, gold, coaches, gear, skill trees, runes and celebrations.</div>
+        <div class="mode-note">Best when visible rewards make action easier.</div>
+      </button>
+      <button type="button" class="mode-option" id="mode-opt-focus" onclick="setExperienceMode('focus')" aria-pressed="false">
+        <div class="mode-icon">○</div>
+        <div class="mode-name">FOCUS MODE</div>
+        <div class="mode-desc">A calm workspace centered on habits, goals, planning and reflection. The game layer is hidden and paused.</div>
+        <div class="mode-note">All game progress remains safe and returns when you switch back.</div>
+      </button>
+    </div>
+    <div id="mode-safety-note" role="status" style="font-size:12px;color:var(--muted);margin-top:12px;line-height:1.6">Switch freely. Habits, goals, history and game progress are never deleted.</div>
+  </div>
+
+  <div class="card g1 focus-only" id="minimal-palette-card">
+    <div class="card-label">PALETTE</div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:14px;line-height:1.5">Choose the mood of your minimalist workspace. Applies instantly.</div>
+    <div class="palette-options" id="minimal-palette-options">
+      <button type="button" class="palette-option" data-palette="warm" onclick="setMinimalTheme('warm')" aria-pressed="false">
+        <span class="palette-swatches"><span style="background:#f6f3ed"></span><span style="background:#9f4a20"></span><span style="background:#337849"></span></span>
+        <span class="palette-name">Warm Paper</span>
+        <span class="palette-desc">Cream &amp; terracotta — cozy and friendly</span>
+      </button>
+      <button type="button" class="palette-option" data-palette="mono" onclick="setMinimalTheme('mono')" aria-pressed="false">
+        <span class="palette-swatches"><span style="background:#fafafa"></span><span style="background:#18181b"></span><span style="background:#2f7d4f"></span></span>
+        <span class="palette-name">Mono</span>
+        <span class="palette-desc">Black on white — sharp and professional</span>
+      </button>
+      <button type="button" class="palette-option" data-palette="sage" onclick="setMinimalTheme('sage')" aria-pressed="false">
+        <span class="palette-swatches"><span style="background:#f2f5f0"></span><span style="background:#39704f"></span><span style="background:#e3eadd"></span></span>
+        <span class="palette-name">Sage</span>
+        <span class="palette-desc">Soft green — natural and calming</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="card g1" id="settings-tutor-card">
+    <div class="card-label">TUTOR &amp; TUTORIAL <span id="settings-tutorial-status">READY</span></div>
+    <div class="tutor-settings-layout">
+      <img class="tutor-settings-portrait" id="settings-tutor-portrait" src="assets/kairo-tutor-david.png" alt="David, your Kairo guide" draggable="false" />
+      <div>
+        <div id="settings-tutor-name" style="font-size:16px;font-weight:700">David</div>
+        <div id="settings-tutor-copy" style="font-size:11px;color:var(--muted);line-height:1.55;margin-top:4px">Your calm guide to Kairo.</div>
+        <div class="tutor-switches" role="group" aria-label="Choose your tutor">
+          <button type="button" class="tutor-switch" data-tutor="david" onclick="selectTutor('david')" aria-pressed="false">DAVID</button>
+          <button type="button" class="tutor-switch" data-tutor="eva" onclick="selectTutor('eva')" aria-pressed="false">EVA</button>
+        </div>
+        <button class="btn btn-primary" type="button" id="settings-tutorial-replay" onclick="startTutorialFromSettings()">START TUTORIAL</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card g1 game-only">
+    <div class="card-label">SOUND</div>
+    <div class="sfx-setting">
+      <div><div style="font-size:12px;font-weight:600">Navigation sound effects</div><div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.5">A quiet sweep when moving between sections. Focus Mode always stays silent.</div></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted);cursor:pointer"><input type="checkbox" id="set-sfx-enabled" onchange="setSoundEffects(this.checked)" /> ON</label>
+    </div>
+  </div>
+
+  <div class="card g1">
+    <div class="card-label">PROFILE</div>
+    <div style="display:flex;gap:16px;align-items:flex-start;margin-bottom:14px;flex-wrap:wrap">
+      <div style="display:flex;flex-direction:column;align-items:center;gap:6px">
+        <div id="avatar-preview" style="width:64px;height:64px;border-radius:50%;background:rgba(74,158,255,0.12);border:1.5px solid rgba(74,158,255,0.3);display:flex;align-items:center;justify-content:center;font-size:24px;font-weight:600;color:var(--blue);overflow:hidden"></div>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-ghost" style="font-size:9px;padding:4px 10px" onclick="document.getElementById('avatar-upload').click()">UPLOAD</button>
+          <button class="btn btn-ghost" style="font-size:9px;padding:4px 10px" onclick="removeAvatar()" id="remove-avatar-btn">REMOVE</button>
+        </div>
+        <input type="file" id="avatar-upload" accept="image/*" style="display:none" onchange="uploadAvatar(event)" />
+      </div>
+      <div style="flex:1;min-width:200px">
+        <div class="field"><label for="set-name">PLAYER NAME</label><input type="text" id="set-name" maxlength="48" autocomplete="nickname" style="width:100%" /></div>
+        <div class="field-row">
+          <div class="field"><label>CHARACTER CLASS</label><select id="set-class" style="width:100%">
+            <option value="Builder">Builder</option>
+            <option value="Creator">Creator</option>
+            <option value="Athlete">Athlete</option>
+            <option value="Scholar">Scholar</option>
+            <option value="Entrepreneur">Entrepreneur</option>
+            <option value="Wildcard">Wildcard</option>
+          </select></div>
+          <div class="field"><label>FOCUS AREA <span style="color:var(--green);font-size:8px">+25% XP</span></label><select id="set-focus" style="width:100%">
+            <option value="">None</option>
+            <option value="body">Body</option>
+            <option value="mind">Mind</option>
+            <option value="career">Career</option>
+            <option value="finance">Finance</option>
+            <option value="social">Social</option>
+            <option value="creative">Creative</option>
+          </select></div>
+        </div>
+        <div class="field" style="margin-top:4px">
+          <label>PIXEL CHARACTER</label>
+          <div class="avatar-style-options" id="settings-avatar-options">
+            <button type="button" class="avatar-style-option" data-presentation="masculine" onclick="setCharacterPresentation('masculine')" aria-pressed="false"><img src="assets/kairo-avatar-masculine.png" alt="Masculine pixel character" /><span>BUZZ CUT</span></button>
+            <button type="button" class="avatar-style-option" data-presentation="feminine" onclick="setCharacterPresentation('feminine')" aria-pressed="false"><img src="assets/kairo-avatar-feminine.png" alt="Feminine pixel character" /><span>HAIR BUN</span></button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <button class="btn btn-primary" onclick="saveProfile()">SAVE PROFILE</button>
+  </div>
+
+  <div class="card g1">
+    <div class="card-label">DATA</div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="btn btn-primary" onclick="exportData()">⬇ EXPORT DATA</button>
+      <button class="btn btn-ghost" onclick="document.getElementById('import-file').click()">⬆ IMPORT DATA</button>
+      <input type="file" id="import-file" accept=".json" style="display:none" onchange="importData(event)" />
+      <button class="btn btn-ghost" style="border-color:rgba(255,85,85,.3);color:var(--red)" onclick="resetAll()">⚠ RESET ALL DATA</button>
+    </div>
+    <div style="font-size:10px;color:var(--muted);margin-top:8px;line-height:1.6">Your data is auto-saved. Use export/import to backup or transfer your profile.</div>
+  </div>
+
+  <div class="card g1">
+    <div class="card-label">ABOUT</div>
+    <div style="font-size:11px;color:var(--muted);line-height:1.7">
+      <div>KAIRO v1.0.0 — Turn life into a game</div>
+      <div id="app-platform">Desktop App</div>
+      <div>Last saved: <span id="last-saved" style="color:var(--text)">just now</span></div>
+    </div>
+  </div>
+</div>
+
+<!-- GOAL MODAL (internal IDs retain quest naming for saved-data compatibility) -->
+<div class="modal-bg" id="quest-modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="quest-modal-title">
+    <div class="modal-title" id="quest-modal-title">NEW GOAL</div>
+    <div class="field"><label for="q-title">TITLE</label><input type="text" id="q-title" maxlength="120" placeholder="What do you want to finish?" /></div>
+    <div class="field"><label for="q-desc">DESCRIPTION</label><textarea id="q-desc" maxlength="500" rows="2" placeholder="Optional context..." style="width:100%;resize:none"></textarea></div>
+    <div class="field-row">
+      <div class="field"><label for="q-type"><span class="game-only">TYPE</span><span class="focus-only">EFFORT</span></label><select id="q-type" onchange="updateRewardPreviews()"><option value="side">Small</option><option value="main">Medium</option><option value="epic">Large</option><option value="boss">Milestone</option></select></div>
+      <div class="field"><label for="q-area">AREA</label><select id="q-area"><option value="mind">Mind</option><option value="body">Body</option><option value="career">Career</option><option value="finance">Finance</option><option value="social">Social</option><option value="creative">Creative</option></select></div>
+    </div>
+    <div class="field"><label for="q-steps">STEPS <span style="text-transform:none;letter-spacing:0">(one per line, optional)</span></label><textarea id="q-steps" maxlength="600" rows="3" placeholder="Research\nDraft\nFinish" style="width:100%;resize:vertical"></textarea></div>
+    <div class="game-only" id="q-reward-preview" style="font-size:11px;color:var(--purple);margin:2px 0 10px">Reward is calculated from effort.</div>
+    <div style="display:flex;gap:8px;margin-top:4px">
+      <button class="btn btn-primary" style="flex:1" onclick="addQuest()">CREATE GOAL</button>
+      <button class="btn btn-ghost" onclick="closeModal('quest-modal')">CANCEL</button>
+    </div>
+  </div>
+</div>
+
+<!-- HABIT MODAL -->
+<div class="modal-bg" id="habit-modal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="habit-modal-title">
+    <div class="modal-title" id="habit-modal-title">NEW HABIT</div>
+    <div class="field"><label for="h-name">NAME</label><input type="text" id="h-name" maxlength="100" placeholder="A small action you can repeat" /></div>
+    <div class="field"><label for="h-cue">WHEN / AFTER WHAT?</label><input type="text" id="h-cue" maxlength="120" placeholder="Example: After breakfast, at my desk" /></div>
+    <div class="field-row">
+      <div class="field"><label for="h-area">AREA</label><select id="h-area"><option value="mind">Mind</option><option value="body">Body</option><option value="career">Career</option><option value="finance">Finance</option><option value="social">Social</option><option value="creative">Creative</option></select></div>
+      <div class="field"><label for="h-rarity"><span class="game-only">DIFFICULTY</span><span class="focus-only">EFFORT</span></label><select id="h-rarity" onchange="updateRewardPreviews()"><option value="C">Gentle</option><option value="B">Regular</option><option value="A">Challenging</option><option value="S">Demanding</option></select></div>
+    </div>
+    <div class="game-only" id="h-reward-preview" style="font-size:11px;color:var(--purple);margin:2px 0 10px">Reward is calculated from effort. Missing a day has no automatic penalty.</div>
+    <div style="display:flex;gap:8px;margin-top:4px">
+      <button class="btn btn-primary" style="flex:1" onclick="addHabit()">CREATE HABIT</button>
+      <button class="btn btn-ghost" onclick="closeModal('habit-modal')">CANCEL</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-container" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
+<div class="lvlup-overlay" id="lvlup-overlay" aria-hidden="true"><div class="lvlup-text" id="lvlup-text">LEVEL 2</div></div>
+
+<script src="app.js"></script>
+
+</body>
+</html>

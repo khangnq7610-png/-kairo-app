@@ -1,0 +1,17 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('electron', {
+  saveData: (data) => ipcRenderer.invoke('save-data', data),
+  loadData: () => ipcRenderer.invoke('load-data'),
+  clearData: () => ipcRenderer.invoke('clear-data'),
+  authStatus: () => ipcRenderer.invoke('auth-status'),
+  signInWithGoogle: () => ipcRenderer.invoke('auth-google'),
+  signOut: () => ipcRenderer.invoke('auth-sign-out'),
+  cloudLoad: () => ipcRenderer.invoke('cloud-load'),
+  cloudSave: (data) => ipcRenderer.invoke('cloud-save', data),
+  onAuthChanged: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('auth-changed', listener);
+    return () => ipcRenderer.removeListener('auth-changed', listener);
+  },
+});
