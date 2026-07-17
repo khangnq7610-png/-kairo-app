@@ -10,6 +10,7 @@ contextBridge.exposeInMainWorld('electron', {
   cloudLoad: () => ipcRenderer.invoke('cloud-load'),
   cloudSave: (data) => ipcRenderer.invoke('cloud-save', data),
   saveMigrationSnapshot: (payload) => ipcRenderer.invoke('migration-snapshot-save', payload),
+  notify: (payload) => ipcRenderer.invoke('notify', payload),
   listMigrationSnapshots: () => ipcRenderer.invoke('migration-snapshot-list'),
   loadMigrationSnapshot: (id) => ipcRenderer.invoke('migration-snapshot-load', id),
   onAuthChanged: (callback) => {

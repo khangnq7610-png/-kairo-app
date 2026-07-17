@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, shell, safeStorage } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, shell, safeStorage, Notification } = require('electron')
 const { createClient } = require('@supabase/supabase-js')
 const WebSocket = require('ws')
 const path = require('path')
@@ -10,7 +10,11 @@ let dataDir
 let supabase = null
 let currentSession = null
 let cloudSaveTimer = null
+const activeNotifications = new Set()
 const AUTH_SCHEME = 'kairo'
+const APP_USER_MODEL_ID = 'com.kairo.app'
+
+if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID)
 
 function readAuthConfig() {
   let fileConfig = {}
@@ -376,6 +380,57 @@ ipcMain.handle('cloud-save', async (event, data) => {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid data')
     return await saveStateToCloud(data)
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('notify', async (event, payload) => {
+  try {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender')
+    if (!Notification.isSupported()) return { success: false, error: 'Notifications are not supported on this system' }
+    const title = String(payload?.title || 'Kairo').slice(0, 80)
+    const body = String(payload?.body || '').slice(0, 200)
+    const notification = new Notification({ title, body, icon: path.join(__dirname, 'public', 'icon.png'), silent: false })
+    activeNotifications.add(notification)
+    let settled = false
+    let fallbackTimer = null
+    const retentionTimer = setTimeout(() => activeNotifications.delete(notification), 5 * 60 * 1000)
+    const release = () => {
+      clearTimeout(retentionTimer)
+      activeNotifications.delete(notification)
+    }
+    notification.on('click', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) createWindow()
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.show()
+      mainWindow.focus()
+      release()
+    })
+    notification.once('close', release)
+    return await new Promise(resolve => {
+      const finish = result => {
+        if (settled) return
+        settled = true
+        clearTimeout(fallbackTimer)
+        resolve(result)
+      }
+      notification.once('show', () => finish({ success: true }))
+      notification.once('failed', (_event, error) => {
+        release()
+        finish({ success: false, error: String(error || 'Notification delivery failed') })
+      })
+      try {
+        notification.show()
+      } catch (error) {
+        release()
+        finish({ success: false, error: error.message })
+        return
+      }
+      // Some Windows builds do not emit "show" consistently even after
+      // accepting the toast. Keep the object alive and treat that as queued.
+      if (!settled) fallbackTimer = setTimeout(() => finish({ success: true }), 1200)
+    })
   } catch (error) {
     return { success: false, error: error.message }
   }

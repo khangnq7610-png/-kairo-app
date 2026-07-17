@@ -143,9 +143,10 @@ function navigateTo(newPage) {
   const oldIndex = PAGE_ORDER.indexOf(currentTab);
   const newIndex = PAGE_ORDER.indexOf(newPage);
   const goingRight = newIndex > oldIndex;
-  const transitionOutMs = reduceMotion() ? 0 : 150;
-  const transitionInMs = reduceMotion() ? 0 : 250;
+  const transitionOutMs = reduceMotion() ? 0 : (isFocusMode() ? 160 : 150);
+  const transitionInMs = reduceMotion() ? 0 : (isFocusMode() ? 320 : 250);
   if (newPage === 'quests' && isFocusMode()) setPlanTab('goals');
+  if (newPage !== 'home') resetAvatarMotion(true);
   playNavigationSfx(goingRight ? 1 : -1);
 
   if (reduceMotion()) {
@@ -980,6 +981,14 @@ function normalizeStateInPlace() {
   S.character = baseCharacter;
   S.preferences = S.preferences && typeof S.preferences === 'object' ? S.preferences : {};
   S.preferences.sfxEnabled = S.preferences.sfxEnabled !== false;
+  const savedReminders = S.preferences.reminders && typeof S.preferences.reminders === 'object' ? S.preferences.reminders : {};
+  S.preferences.reminders = {
+    enabled: savedReminders.enabled === true,
+    time: /^([01]\d|2[0-3]):[0-5]\d$/.test(savedReminders.time) ? savedReminders.time : defaultReminderTime(),
+    streakGuard: savedReminders.streakGuard !== false,
+  };
+  S.lastReminderDate = isDateString(S.lastReminderDate) ? S.lastReminderDate : '';
+  S.lastStreakWarnDate = isDateString(S.lastStreakWarnDate) ? S.lastStreakWarnDate : '';
   const savedTutorial = S.tutorial && typeof S.tutorial === 'object' && !Array.isArray(S.tutorial) ? S.tutorial : {};
   const fallbackTutor = savedPresentation === 'feminine' ? 'eva' : 'david';
   S.tutorial = {
@@ -2662,6 +2671,7 @@ function initApp() {
       dayReset();
       cleanExpiredBoosts();
       renderTopBar();
+      maybeFireReminders();
       save();
     }, 60000);
   }
@@ -2669,6 +2679,7 @@ function initApp() {
   applyAxiomEffects();
   applyPhantomEffects();
   renderPlanner();
+  maybeFireReminders();
   setTimeout(maybeStartTutorial, reduceMotion() ? 40 : 520);
 }
 initApp._started = false;
@@ -2945,9 +2956,12 @@ function renderPixelCharacter() {
   body.src = `assets/kairo-avatar-${presentation}-body.png`;
   head.src = `assets/kairo-avatar-${presentation}-head.png`;
   head.alt = '';
-  stage.setAttribute('aria-label', presentation === 'feminine'
+  root.setAttribute('role', 'img');
+  root.setAttribute('aria-label', presentation === 'feminine'
     ? 'Feminine pixel character with a hair bun, white tank and high-thigh denim shorts, facing forward'
     : 'Masculine pixel character with a buzz cut, white tank and blue jeans, facing forward');
+  stage.removeAttribute('role');
+  stage.removeAttribute('aria-label');
   stage.classList.toggle('has-visor', S.character?.equipped?.accessory === 'avatar_neon_visor');
   stage.classList.toggle('has-aura', S.character?.equipped?.aura === 'avatar_blue_aura');
   scheduleAvatarBlink();
@@ -2955,35 +2969,84 @@ function renderPixelCharacter() {
 }
 
 let avatarLookFrame = null;
-const avatarMotion = { targetX: 0, targetY: 0, currentX: 0, currentY: 0 };
+// Three motion channels chasing one target at different speeds: the eyes dart
+// first, the head turns after them, the body weight-shifts last. That cascade
+// is what makes the follow feel human instead of robotic.
+const avatarMotion = {
+  targetX: 0, targetY: 0,
+  eyeX: 0, eyeY: 0,
+  headX: 0, headY: 0,
+  bodyX: 0, bodyY: 0,
+};
+let avatarPointer = null;
+let avatarFacing = 0;
 let avatarBlinkTimer = null;
 let avatarBlinkEndTimer = null;
 let avatarGestureTimer = null;
 let avatarGestureEndTimer = null;
 
 function applyAvatarMotion(root) {
-  root.style.setProperty('--body-x', `${(avatarMotion.currentX * .9).toFixed(2)}px`);
-  root.style.setProperty('--body-y', `${(avatarMotion.currentY * .32).toFixed(2)}px`);
-  root.style.setProperty('--body-r', `${(avatarMotion.currentX * .22).toFixed(2)}deg`);
-  root.style.setProperty('--look-x', `${(avatarMotion.currentX * .32).toFixed(2)}px`);
-  root.style.setProperty('--look-y', `${(avatarMotion.currentY * .18).toFixed(2)}px`);
-  root.style.setProperty('--look-r', `${(avatarMotion.currentX * .24).toFixed(2)}deg`);
-  root.style.setProperty('--eye-x', `${(avatarMotion.currentX * 1.35).toFixed(2)}px`);
-  root.style.setProperty('--eye-y', `${(avatarMotion.currentY * .55).toFixed(2)}px`);
+  root.style.setProperty('--body-x', `${(avatarMotion.bodyX * 3.4).toFixed(2)}px`);
+  root.style.setProperty('--body-y', `${(avatarMotion.bodyY * 1.5).toFixed(2)}px`);
+  root.style.setProperty('--body-r', `${(avatarMotion.bodyX * 1.6).toFixed(2)}deg`);
+  root.style.setProperty('--look-x', `${(avatarMotion.headX * 4.6).toFixed(2)}px`);
+  root.style.setProperty('--look-y', `${(avatarMotion.headY * 2.8).toFixed(2)}px`);
+  root.style.setProperty('--look-r', `${(avatarMotion.headX * 3.6).toFixed(2)}deg`);
+  root.style.setProperty('--eye-x', `${(avatarMotion.eyeX * 3.2).toFixed(2)}px`);
+  root.style.setProperty('--eye-y', `${(avatarMotion.eyeY * 1.7).toFixed(2)}px`);
+}
+
+// The look target is the true angle from the character's face with a distance
+// falloff — clamping each axis against the stage box made a cursor slightly
+// above the stage read as "stare at the ceiling".
+function updateAvatarTargetFromPointer() {
+  if (!avatarPointer) return;
+  const stage = document.getElementById('character-stage');
+  if (!stage) return;
+  const rect = stage.getBoundingClientRect();
+  const faceX = rect.left + rect.width / 2;
+  const faceY = rect.top + rect.height * 0.3;
+  const dx = avatarPointer.x - faceX;
+  const dy = avatarPointer.y - faceY;
+  const dist = Math.hypot(dx, dy) || 1;
+  const strength = Math.min(1, dist / 420);
+  avatarMotion.targetX = (dx / dist) * strength;
+  avatarMotion.targetY = (dy / dist) * strength * 0.9;
+  setAvatarFacing(avatarMotion.targetX > 0.55 ? 1 : avatarMotion.targetX < -0.55 ? -1 : 0);
+}
+
+// Facing pose: a slow CSS-transitioned weight shift toward the cursor side,
+// so the whole body gradually turns after the head has already committed.
+function setAvatarFacing(face) {
+  if (avatarFacing === face) return;
+  avatarFacing = face;
+  const root = document.getElementById('pixel-character');
+  if (!root) return;
+  root.classList.toggle('facing-right', face === 1);
+  root.classList.toggle('facing-left', face === -1);
 }
 
 function animateAvatarMotion() {
   const root = document.getElementById('pixel-character');
   if (!root) { avatarLookFrame = null; return; }
-  const easing = .13;
-  avatarMotion.currentX += (avatarMotion.targetX - avatarMotion.currentX) * easing;
-  avatarMotion.currentY += (avatarMotion.targetY - avatarMotion.currentY) * easing;
+  updateAvatarTargetFromPointer();
+  avatarMotion.eyeX += (avatarMotion.targetX - avatarMotion.eyeX) * 0.28;
+  avatarMotion.eyeY += (avatarMotion.targetY - avatarMotion.eyeY) * 0.28;
+  avatarMotion.headX += (avatarMotion.targetX - avatarMotion.headX) * 0.11;
+  avatarMotion.headY += (avatarMotion.targetY - avatarMotion.headY) * 0.11;
+  avatarMotion.bodyX += (avatarMotion.targetX - avatarMotion.bodyX) * 0.045;
+  avatarMotion.bodyY += (avatarMotion.targetY - avatarMotion.bodyY) * 0.045;
   applyAvatarMotion(root);
-  const remaining = Math.abs(avatarMotion.targetX - avatarMotion.currentX) + Math.abs(avatarMotion.targetY - avatarMotion.currentY);
-  if (remaining > .006) avatarLookFrame = requestAnimationFrame(animateAvatarMotion);
+  const remaining =
+    Math.abs(avatarMotion.targetX - avatarMotion.eyeX) + Math.abs(avatarMotion.targetY - avatarMotion.eyeY) +
+    Math.abs(avatarMotion.targetX - avatarMotion.headX) + Math.abs(avatarMotion.targetY - avatarMotion.headY) +
+    Math.abs(avatarMotion.targetX - avatarMotion.bodyX) + Math.abs(avatarMotion.targetY - avatarMotion.bodyY);
+  if (remaining > 0.008) avatarLookFrame = requestAnimationFrame(animateAvatarMotion);
   else {
-    avatarMotion.currentX = avatarMotion.targetX;
-    avatarMotion.currentY = avatarMotion.targetY;
+    ['eye', 'head', 'body'].forEach(part => {
+      avatarMotion[part + 'X'] = avatarMotion.targetX;
+      avatarMotion[part + 'Y'] = avatarMotion.targetY;
+    });
     applyAvatarMotion(root);
     avatarLookFrame = null;
   }
@@ -2995,18 +3058,34 @@ function setAvatarMotionTarget(x, y) {
   if (!avatarLookFrame) avatarLookFrame = requestAnimationFrame(animateAvatarMotion);
 }
 
-function resetAvatarMotion() {
+function resetAvatarMotion(immediate = false) {
+  avatarPointer = null;
+  setAvatarFacing(0);
+  if (immediate) {
+    avatarMotion.targetX = 0;
+    avatarMotion.targetY = 0;
+    ['eye', 'head', 'body'].forEach(part => {
+      avatarMotion[part + 'X'] = 0;
+      avatarMotion[part + 'Y'] = 0;
+    });
+    if (avatarLookFrame) cancelAnimationFrame(avatarLookFrame);
+    avatarLookFrame = null;
+    const root = document.getElementById('pixel-character');
+    if (root) applyAvatarMotion(root);
+    return;
+  }
   setAvatarMotionTarget(0, 0);
 }
 
 document.addEventListener('pointermove', event => {
-  if (reduceMotion() || isFocusMode() || currentTab !== 'home') return;
-  const stage = document.getElementById('character-stage');
-  if (!stage || !document.getElementById('pixel-character')) return;
-  const rect = stage.getBoundingClientRect();
-  const dx = Math.max(-1, Math.min(1, (event.clientX - (rect.left + rect.width / 2)) / (rect.width / 2)));
-  const dy = Math.max(-1, Math.min(1, (event.clientY - (rect.top + rect.height / 2)) / (rect.height / 2)));
-  setAvatarMotionTarget(dx, dy);
+  if (reduceMotion() || isFocusMode() || currentTab !== 'home' || !S?.setupDone) return;
+  const setup = document.getElementById('setup');
+  if (setup && setup.style.display !== 'none') return;
+  if (!document.getElementById('pixel-character')) return;
+  // Only store the pointer here; the rAF loop reads the stage rect once per
+  // frame instead of forcing a layout read on every pointer event.
+  avatarPointer = { x: event.clientX, y: event.clientY };
+  if (!avatarLookFrame) avatarLookFrame = requestAnimationFrame(animateAvatarMotion);
 });
 
 document.documentElement.addEventListener('mouseleave', resetAvatarMotion);
@@ -4160,7 +4239,7 @@ function resumeGameBoosts() {
 function setExperienceMode(mode) {
   const next = mode === 'focus' ? 'focus' : 'adventure';
   if (S.experienceMode === next) return;
-  if (next === 'focus') pauseGameBoosts();
+  if (next === 'focus') { pauseGameBoosts(); resetAvatarMotion(true); }
   else resumeGameBoosts();
   S.experienceMode = next;
   S.displayMode = next === 'focus' ? 'minimal' : 'cyber';
@@ -4315,6 +4394,17 @@ function renderSettings() {
   });
   const sfx = document.getElementById('set-sfx-enabled');
   if (sfx) sfx.checked = S.preferences?.sfxEnabled !== false;
+  const reminders = S.preferences?.reminders;
+  const remEnabled = document.getElementById('set-reminder-enabled');
+  const remTime = document.getElementById('set-reminder-time');
+  const remStreak = document.getElementById('set-streak-guard');
+  if (remEnabled && reminders) {
+    remEnabled.checked = reminders.enabled !== false;
+    if (remTime && document.activeElement !== remTime) remTime.value = reminders.time || defaultReminderTime();
+    if (remStreak) remStreak.checked = reminders.streakGuard !== false;
+    if (remTime) remTime.disabled = !remEnabled.checked;
+    if (remStreak) remStreak.disabled = !remEnabled.checked;
+  }
   const presentation = S.character?.presentation === 'feminine' ? 'feminine' : 'masculine';
   document.querySelectorAll('#settings-avatar-options .avatar-style-option').forEach(option => {
     const selected = option.dataset.presentation === presentation;
@@ -4329,6 +4419,133 @@ function setSoundEffects(enabled) {
   S.preferences.sfxEnabled = !!enabled;
   save();
   if (enabled && !isFocusMode()) playNavigationSfx(1);
+}
+
+// ─── REMINDERS ────────────────────────────────────────────────────────────────
+// Fires only while the app is running (no background service). The default
+// time follows the check-in rhythm chosen during onboarding.
+function defaultReminderTime() {
+  const schedule = S?.onboarding?.schedule;
+  if (schedule === 'morning') return '08:00';
+  if (schedule === 'workday') return '12:30';
+  if (schedule === 'evening') return '19:00';
+  return '10:00';
+}
+
+function getTodayActionCounts() {
+  const t = today();
+  const activeHabits = S.habits.filter(habit => habit.active !== false);
+  const todayTasks = S.weekPlan[getTodayShort()] || [];
+  const done = activeHabits.filter(habit => habit.dates.includes(t)).length + todayTasks.filter(task => task.done).length;
+  return { done, total: activeHabits.length + todayTasks.length };
+}
+
+async function sendKairoNotification(title, body) {
+  if (window.electron?.notify) {
+    try {
+      const result = await window.electron.notify({ title, body });
+      return result?.success === true;
+    } catch { return false; }
+  }
+  try {
+    if ('Notification' in window && Notification.permission === 'granted') {
+      new Notification(title, { body });
+      return true;
+    }
+  } catch { return false; }
+  return false;
+}
+
+let reminderCheckInProgress = false;
+
+async function maybeFireReminders() {
+  if (reminderCheckInProgress || !S?.setupDone) return;
+  const reminders = S.preferences?.reminders;
+  if (!reminders?.enabled) return;
+  reminderCheckInProgress = true;
+  try {
+    const t = today();
+    const now = new Date();
+    const nowMinutes = now.getHours() * 60 + now.getMinutes();
+    const [hour, minute] = (reminders.time || '10:00').split(':').map(Number);
+    const dailyDue = S.lastReminderDate !== t && nowMinutes >= hour * 60 + minute;
+    const streakDue = reminders.streakGuard && S.streak > 0
+      && S.lastStreakWarnDate !== t && nowMinutes >= 20 * 60;
+    if (!dailyDue && !streakDue) return;
+
+    // Being in the app counts as seeing the check-in; do not nudge again later.
+    if (document.hasFocus()) {
+      if (dailyDue) S.lastReminderDate = t;
+      if (streakDue) S.lastStreakWarnDate = t;
+      save();
+      return;
+    }
+
+    const { done, total } = getTodayActionCounts();
+    const dailyNeedsNudge = dailyDue && total > 0 && done < total;
+    const streakNeedsNudge = streakDue && !(S.activityDates || []).includes(t);
+    let changed = false;
+    if (dailyDue && !dailyNeedsNudge) { S.lastReminderDate = t; changed = true; }
+    if (streakDue && !streakNeedsNudge) { S.lastStreakWarnDate = t; changed = true; }
+    if (changed) save();
+
+    // At/after 8 PM, one streak message covers both due reminders so Windows
+    // never receives two Kairo notifications from the same check.
+    let body = '';
+    if (streakNeedsNudge) {
+      body = `Your ${S.streak}-day rhythm needs one small action today.`;
+    } else if (dailyNeedsNudge) {
+      const left = total - done;
+      body = done === 0
+        ? `${total} action${total > 1 ? 's' : ''} planned today. Start with the easiest one.`
+        : `${left} action${left > 1 ? 's' : ''} left today — a small step counts.`;
+    }
+    if (!body) return;
+
+    const delivered = await sendKairoNotification('Kairo', body);
+    if (!delivered) return;
+    if (dailyNeedsNudge) S.lastReminderDate = t;
+    if (streakNeedsNudge) {
+      S.lastStreakWarnDate = t;
+      if (dailyNeedsNudge) S.lastReminderDate = t;
+    }
+    save();
+  } finally {
+    reminderCheckInProgress = false;
+  }
+}
+
+async function setReminderPrefs() {
+  const enabled = document.getElementById('set-reminder-enabled');
+  const time = document.getElementById('set-reminder-time');
+  const streakGuard = document.getElementById('set-streak-guard');
+  if (!enabled || !time || !streakGuard) return;
+  if (enabled.checked && !window.electron) {
+    if (!('Notification' in window)) {
+      enabled.checked = false;
+      toast('Notifications are not supported in this browser', 'ach');
+    } else if (Notification.permission !== 'granted') {
+      try {
+        const permission = await Notification.requestPermission();
+        if (permission !== 'granted') {
+          enabled.checked = false;
+          toast('Notification permission was not granted', 'ach');
+        }
+      } catch {
+        enabled.checked = false;
+        toast('Could not request notification permission', 'ach');
+      }
+    }
+  }
+  S.preferences = S.preferences || {};
+  S.preferences.reminders = {
+    enabled: enabled.checked,
+    time: /^([01]\d|2[0-3]):[0-5]\d$/.test(time.value) ? time.value : defaultReminderTime(),
+    streakGuard: streakGuard.checked,
+  };
+  save();
+  renderSettings();
+  toast(enabled.checked ? `Reminder set for ${S.preferences.reminders.time}` : 'Reminders turned off', 'xp');
 }
 
 function setCharacterPresentation(presentation) {
@@ -4859,7 +5076,6 @@ function addHabit() {
     penalty: 0,
     pStat: statMap[area] || 'hp',
     dates: [],
-    createdAt: today(),
     active: true,
     createdAt: today(),
   });
