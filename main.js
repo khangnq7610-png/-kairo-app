@@ -3,6 +3,7 @@ const { createClient } = require('@supabase/supabase-js')
 const WebSocket = require('ws')
 const path = require('path')
 const fs = require('fs')
+const crypto = require('crypto')
 
 let mainWindow
 let dataDir
@@ -114,6 +115,66 @@ function savePaths(userId = currentUserId()) {
   return { target, temp: `${target}.tmp`, backup: `${target}.bak` }
 }
 
+function migrationSnapshotsDir() {
+  return path.join(dataDir, 'migration-snapshots')
+}
+
+function safeSnapshotLabel(label) {
+  return String(label || 'snapshot').toLowerCase().replace(/[^a-z0-9-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48) || 'snapshot'
+}
+
+function migrationSnapshotPath(id) {
+  const safeId = path.basename(String(id || ''))
+  if (safeId !== id || !/^[a-zA-Z0-9._-]+\.json$/.test(safeId)) throw new Error('Invalid snapshot id')
+  return path.join(migrationSnapshotsDir(), safeId)
+}
+
+function saveMigrationSnapshot(payload) {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw new Error('Invalid snapshot')
+  if (!payload.state || typeof payload.state !== 'object' || Array.isArray(payload.state)) throw new Error('Invalid snapshot state')
+  const createdAt = new Date(payload.createdAt || Date.now()).toISOString()
+  const label = safeSnapshotLabel(payload.label)
+  const snapshot = {
+    schemaVersion: 1,
+    createdAt,
+    label,
+    userId: String(payload.userId || ''),
+    state: payload.state
+  }
+  const json = JSON.stringify(snapshot)
+  if (Buffer.byteLength(json, 'utf8') > 6 * 1024 * 1024) throw new Error('Snapshot is larger than 6 MB')
+  const dir = migrationSnapshotsDir()
+  fs.mkdirSync(dir, { recursive: true })
+  const timestamp = createdAt.replace(/[:.]/g, '-')
+  const id = `${timestamp}-${label}-${crypto.randomBytes(4).toString('hex')}.json`
+  const target = path.join(dir, id)
+  const temp = `${target}.tmp`
+  fs.writeFileSync(temp, json, 'utf8')
+  fs.renameSync(temp, target)
+  return { id, createdAt, label, userId: snapshot.userId }
+}
+
+function listMigrationSnapshots() {
+  const dir = migrationSnapshotsDir()
+  if (!fs.existsSync(dir)) return []
+  return fs.readdirSync(dir)
+    .filter(file => file.endsWith('.json'))
+    .map(id => {
+      try {
+        const snapshot = JSON.parse(fs.readFileSync(path.join(dir, id), 'utf8'))
+        return { id, createdAt: snapshot.createdAt || '', label: snapshot.label || 'snapshot', userId: snapshot.userId || '' }
+      } catch { return null }
+    })
+    .filter(Boolean)
+    .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''))
+}
+
+function loadMigrationSnapshot(id) {
+  const snapshot = JSON.parse(fs.readFileSync(migrationSnapshotPath(id), 'utf8'))
+  if (!snapshot?.state || typeof snapshot.state !== 'object' || Array.isArray(snapshot.state)) throw new Error('Snapshot is invalid')
+  return snapshot
+}
+
 function writeStateToDisk(data, userId = currentUserId()) {
   const json = JSON.stringify(data)
   if (Buffer.byteLength(json, 'utf8') > 5 * 1024 * 1024) throw new Error('Save is larger than 5 MB')
@@ -217,6 +278,33 @@ ipcMain.handle('load-data', async (event) => {
   }
 })
 
+ipcMain.handle('migration-snapshot-save', async (event, payload) => {
+  try {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender')
+    return { success: true, snapshot: saveMigrationSnapshot(payload) }
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('migration-snapshot-list', async (event) => {
+  try {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender')
+    return { success: true, snapshots: listMigrationSnapshots() }
+  } catch (error) {
+    return { success: false, snapshots: [], error: error.message }
+  }
+})
+
+ipcMain.handle('migration-snapshot-load', async (event, id) => {
+  try {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender')
+    return { success: true, snapshot: loadMigrationSnapshot(id) }
+  } catch (error) {
+    return { success: false, snapshot: null, error: error.message }
+  }
+})
+
 ipcMain.handle('clear-data', async (event) => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
@@ -237,7 +325,7 @@ ipcMain.handle('clear-data', async (event) => {
 
 ipcMain.handle('auth-status', async (event) => {
   if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
-  return { success: true, configured: authIsConfigured(), user: publicUser(currentSession?.user) }
+  return { success: true, configured: !!supabase && authIsConfigured(), user: publicUser(currentSession?.user) }
 })
 
 ipcMain.handle('auth-google', async (event) => {
@@ -258,15 +346,17 @@ ipcMain.handle('auth-google', async (event) => {
 })
 
 ipcMain.handle('auth-sign-out', async (event) => {
+  if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
+  clearTimeout(cloudSaveTimer)
+  let warning = ''
   try {
-    if (!isTrustedSender(event)) throw new Error('Untrusted sender')
-    clearTimeout(cloudSaveTimer)
-    if (supabase) await supabase.auth.signOut()
-    currentSession = null
-    return { success: true }
+    if (supabase) await supabase.auth.signOut({ scope: 'local' })
   } catch (error) {
-    return { success: false, error: error.message }
+    warning = error.message
+  } finally {
+    currentSession = null
   }
+  return { success: true, warning }
 })
 
 ipcMain.handle('cloud-load', async (event) => {
@@ -320,7 +410,13 @@ app.whenReady().then(async () => {
   dataDir = path.join(app.getPath('userData'), 'kairo-data')
   if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true })
 
-  await initAuth()
+  try {
+    await initAuth()
+  } catch (error) {
+    console.error('Auth initialization failed; continuing in guest mode:', error)
+    supabase = null
+    currentSession = null
+  }
   createWindow()
   const startupLink = process.argv.find(value => value.startsWith(`${AUTH_SCHEME}://`))
   if (startupLink) setTimeout(() => handleAuthCallback(startupLink), 500)

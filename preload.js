@@ -9,6 +9,9 @@ contextBridge.exposeInMainWorld('electron', {
   signOut: () => ipcRenderer.invoke('auth-sign-out'),
   cloudLoad: () => ipcRenderer.invoke('cloud-load'),
   cloudSave: (data) => ipcRenderer.invoke('cloud-save', data),
+  saveMigrationSnapshot: (payload) => ipcRenderer.invoke('migration-snapshot-save', payload),
+  listMigrationSnapshots: () => ipcRenderer.invoke('migration-snapshot-list'),
+  loadMigrationSnapshot: (id) => ipcRenderer.invoke('migration-snapshot-load', id),
   onAuthChanged: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('auth-changed', listener);

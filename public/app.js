@@ -1,9 +1,14 @@
 const LEGACY_KEY = 'kairo_v1';
 const PENDING_KEY = 'kairo_pending_v2';
 const ONBOARDING_DRAFT_KEY = 'kairo_onboarding_draft_v2';
+const MIGRATION_SNAPSHOT_PREFIX = 'kairo_migration_snapshot_v1:';
 let activeStorageKey = PENDING_KEY;
 let currentAuthUser = null;
 let authConfigured = false;
+// True from the moment an account session exists until the migration choice is
+// committed. During that window S still holds the guest profile while the main
+// process already reports the account user, so outbound writes must be frozen.
+let migrationInProgress = false;
 
 function userStorageKey(userId) {
   return `kairo_user_${String(userId || '').replace(/[^a-f0-9-]/gi, '')}`;
@@ -11,6 +16,19 @@ function userStorageKey(userId) {
 
 function setActiveStorageUser(userId) {
   activeStorageKey = userId ? userStorageKey(userId) : PENDING_KEY;
+}
+
+function cloneState(value) {
+  return value ? JSON.parse(JSON.stringify(value)) : null;
+}
+
+function loadStateFromStorageKey(key) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const state = JSON.parse(raw);
+    return state && typeof state === 'object' && !Array.isArray(state) ? state : null;
+  } catch { return null; }
 }
 const SCHEMA_VERSION = 4;
 const TUTORIAL_VERSION = 1;
@@ -506,7 +524,9 @@ function save() {
     S.updatedAt = new Date().toISOString();
     const json = JSON.stringify(S);
     localStorage.setItem(activeStorageKey, json);
-    if (window.electron && window.electron.saveData) {
+    // Never push while a migration choice is pending: the main process would
+    // route the guest profile into the account's disk file and cloud row.
+    if (!migrationInProgress && window.electron && window.electron.saveData) {
       window.electron.saveData(S).catch(() => {});
     }
   } catch (err) {
@@ -1654,7 +1674,7 @@ function renderSetupStep() {
   if (bar) bar.style.width = pct + '%';
   if (progress) progress.setAttribute('aria-valuenow', String(Math.min(setupStep + 1, editableSteps)));
   if (label) label.textContent = setupStep === SETUP_STEPS - 1
-    ? 'SETUP COMPLETE · SAVE TO YOUR ACCOUNT'
+    ? 'SETUP COMPLETE · READY TO START'
     : `STEP ${setupStep + 1} OF ${editableSteps}`;
   const back = document.getElementById('setup-back');
   const next = document.getElementById('setup-next');
@@ -1676,8 +1696,8 @@ function renderSetupStep() {
     if (!returningLogin) prepareSetupState();
     renderSetupSummary();
     setAuthMessage(authConfigured
-      ? 'Your Google password is never shared with Kairo.'
-      : 'Google sign-in needs the app owner to finish Supabase configuration.', !authConfigured);
+      ? 'You can connect Google later in Settings. Your Google password is never shared with Kairo.'
+      : 'Cloud backup is unavailable right now. Local mode is ready to use.', false);
   }
 }
 
@@ -1735,13 +1755,13 @@ function renderSetupSummary() {
   const title = document.getElementById('setup-final-title');
   const copy = document.getElementById('setup-final-copy');
   if (returningLogin) {
-    if (title) title.textContent = 'Welcome back';
-    if (copy) copy.textContent = 'Sign in with Google to restore your private Kairo workspace and continue where you left off.';
-    summary.innerHTML = '<div class="setup-summary-item" style="grid-column:1/-1"><div class="setup-summary-label">YOUR WORKSPACE</div><div class="setup-summary-value">Your habits, goals and progress will load after sign-in</div></div>';
+    if (title) title.textContent = 'Continue with Kairo';
+    if (copy) copy.textContent = 'Use this device locally, or connect Google to restore and sync an account.';
+    summary.innerHTML = '<div class="setup-summary-item" style="grid-column:1/-1"><div class="setup-summary-label">LOCAL-FIRST</div><div class="setup-summary-value">An account is optional. Your local workspace works without cloud access.</div></div>';
     return;
   }
   if (title) title.textContent = 'Your Kairo is ready';
-  if (copy) copy.textContent = `${TUTORS[setupTutorId].name} will give you a one-minute tour after sign-in.`;
+  if (copy) copy.textContent = `${TUTORS[setupTutorId].name} will give you a one-minute tour as soon as you continue.`;
   const firstAction = S?.habits?.[0]?.name || 'Create your first action';
   summary.innerHTML = `
     <div class="setup-summary-item"><div class="setup-summary-label">DIRECTION</div><div class="setup-summary-value">${escapeHtml(purposeLabels[setupPurpose] || setupPurpose)}</div></div>
@@ -1757,80 +1777,268 @@ function setAuthMessage(message, isError = false) {
   el.style.color = isError ? 'var(--red)' : 'var(--muted)';
 }
 
+function continueAsGuest() {
+  currentAuthUser = null;
+  tutorialAutoStartUser = '';
+  returningLogin = false;
+  setActiveStorageUser(null);
+  if (!S?.setupDone) prepareSetupState();
+  S.setupDone = true;
+  save();
+  localStorage.removeItem(ONBOARDING_DRAFT_KEY);
+  localStorage.removeItem('kairo_onboarding_draft_v1');
+  document.getElementById('setup').style.display = 'none';
+  setSetupBackgroundInert(false);
+  initApp();
+  toast('Local profile ready. Connect Google anytime from Settings.', 'lvl');
+}
+
 async function beginGoogleSignIn() {
-  const button = document.getElementById('google-signin-btn');
+  const buttons = [document.getElementById('google-signin-btn'), document.getElementById('account-sync-btn')].filter(Boolean);
+  const setupVisible = getComputedStyle(document.getElementById('setup')).display !== 'none';
+  const report = (message, isError = false) => {
+    if (setupVisible) setAuthMessage(message, isError);
+    else toast(message, isError ? 'ach' : 'xp');
+  };
   if (!window.electron?.signInWithGoogle) {
-    setAuthMessage('Google sign-in is available in the desktop app only.', true);
+    report('Google Backup & Sync is available in the desktop app only.', true);
     return;
   }
   if (!authConfigured) {
-    setAuthMessage('The app owner still needs to add the Supabase project URL and publishable key.', true);
+    report('Cloud backup is unavailable. Your local data is still safe on this device.', true);
     return;
   }
-  if (button) button.disabled = true;
-  setAuthMessage('Opening Google in your browser… Return here after you approve access.');
+  buttons.forEach(button => { button.disabled = true; });
+  report('Opening Google in your browser… Return here after you approve access.');
   const result = await window.electron.signInWithGoogle();
   if (!result?.success) {
-    if (button) button.disabled = false;
-    setAuthMessage(result?.error || 'Could not start Google sign-in.', true);
+    buttons.forEach(button => { button.disabled = false; });
+    report(result?.error || 'Could not start Google sign-in.', true);
   }
+}
+
+let migrationChoiceResolver = null;
+
+function migrationStateSummary(state) {
+  const name = sanitizeText(state?.name, 48) || 'Kairo profile';
+  const habits = Array.isArray(state?.habits) ? state.habits.length : 0;
+  const goals = Array.isArray(state?.quests) ? state.quests.length : 0;
+  const updated = Date.parse(state?.updatedAt || '') ? new Date(state.updatedAt).toLocaleString() : 'unknown time';
+  return `${name} · ${habits} habits · ${goals} goals · ${updated}`;
+}
+
+function requestMigrationChoice(deviceState, cloudState) {
+  const modal = document.getElementById('migration-choice-modal');
+  document.getElementById('migration-device-summary').textContent = migrationStateSummary(deviceState);
+  document.getElementById('migration-cloud-summary').textContent = migrationStateSummary(cloudState);
+  const setup = document.getElementById('setup');
+  if (getComputedStyle(setup).display !== 'none') {
+    setup.style.display = 'none';
+    setSetupBackgroundInert(false);
+  }
+  modal.classList.add('open');
+  setTimeout(() => document.getElementById('migration-use-device')?.focus(), 0);
+  return new Promise(resolve => { migrationChoiceResolver = resolve; });
+}
+
+function resolveMigrationChoice(choice) {
+  if (!migrationChoiceResolver || !['device', 'cloud', 'cancel'].includes(choice)) return;
+  const resolve = migrationChoiceResolver;
+  migrationChoiceResolver = null;
+  document.getElementById('migration-choice-modal')?.classList.remove('open');
+  resolve(choice);
+}
+
+async function createRecoverySnapshot(label, state, userId = '') {
+  if (!state || typeof state !== 'object' || Array.isArray(state)) return null;
+  const payload = {
+    label: sanitizeText(label, 48) || 'snapshot',
+    createdAt: new Date().toISOString(),
+    userId: String(userId || ''),
+    state: cloneState(state),
+  };
+  if (window.electron?.saveMigrationSnapshot) {
+    const result = await window.electron.saveMigrationSnapshot(payload);
+    if (!result?.success) throw new Error(result?.error || 'Could not create recovery snapshot');
+    return { ...result.snapshot, storage: 'disk' };
+  }
+  const id = MIGRATION_SNAPSHOT_PREFIX + Date.now() + ':' + Math.random().toString(36).slice(2, 9);
+  try {
+    localStorage.setItem(id, JSON.stringify(payload));
+    return { id, label: payload.label, createdAt: payload.createdAt, userId: payload.userId, storage: 'browser' };
+  } catch {
+    throw new Error('Could not create local recovery snapshot');
+  }
+}
+
+function localRecoverySnapshots() {
+  const snapshots = [];
+  for (let index = 0; index < localStorage.length; index++) {
+    const id = localStorage.key(index);
+    if (!id?.startsWith(MIGRATION_SNAPSHOT_PREFIX)) continue;
+    try {
+      const snapshot = JSON.parse(localStorage.getItem(id));
+      snapshots.push({ id, label: snapshot.label || 'snapshot', createdAt: snapshot.createdAt || '', userId: snapshot.userId || '', storage: 'browser' });
+    } catch {}
+  }
+  return snapshots;
+}
+
+async function listRecoverySnapshots() {
+  let snapshots = localRecoverySnapshots();
+  if (window.electron?.listMigrationSnapshots) {
+    try {
+      const result = await window.electron.listMigrationSnapshots();
+      if (result?.success) snapshots = [...result.snapshots.map(snapshot => ({ ...snapshot, storage: 'disk' })), ...snapshots];
+    } catch {}
+  }
+  return snapshots.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+}
+
+async function loadRecoverySnapshot(id, storage) {
+  if (storage === 'disk' && window.electron?.loadMigrationSnapshot) {
+    const result = await window.electron.loadMigrationSnapshot(id);
+    if (!result?.success) throw new Error(result?.error || 'Could not load snapshot');
+    return result.snapshot;
+  }
+  const snapshot = JSON.parse(localStorage.getItem(id) || 'null');
+  if (!snapshot?.state) throw new Error('Snapshot is missing');
+  return snapshot;
+}
+
+function recoveryLabel(label) {
+  const labels = {
+    'device-before-account-migration': 'Device before account choice',
+    'cloud-before-account-migration': 'Cloud before account choice',
+    'account-local-before-guest-import': 'Account local before guest import',
+    'current-before-snapshot-restore': 'Current data before restore',
+  };
+  return labels[label] || String(label || 'Recovery snapshot').replace(/-/g, ' ');
+}
+
+async function renderMigrationSnapshots() {
+  const container = document.getElementById('migration-snapshots');
+  if (!container) return;
+  const snapshots = (await listRecoverySnapshots()).slice(0, 8);
+  if (!snapshots.length) {
+    container.innerHTML = '';
+    return;
+  }
+  container.innerHTML = '<div class="card-label" style="margin-bottom:8px">MIGRATION RECOVERY</div>' + snapshots.map(snapshot => `
+    <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--border2)">
+      <div style="flex:1;min-width:0"><div style="font-size:10px;color:var(--text)">${escapeHtml(recoveryLabel(snapshot.label))}</div><div style="font-size:9px;color:var(--dim);margin-top:2px">${escapeHtml(new Date(snapshot.createdAt).toLocaleString())}</div></div>
+      <button type="button" class="btn btn-ghost" style="font-size:9px" onclick="restoreMigrationSnapshot('${escapeHtml(snapshot.id)}','${snapshot.storage}')">RESTORE</button>
+    </div>`).join('');
+}
+
+async function restoreMigrationSnapshot(id, storage) {
+  if (!confirm('Restore this snapshot to the active profile? Current data will be backed up first.')) return;
+  const previous = cloneState(S);
+  try {
+    const snapshot = await loadRecoverySnapshot(id, storage);
+    await createRecoverySnapshot('current-before-snapshot-restore', previous, currentAuthUser?.id || 'guest');
+    S = cloneState(snapshot.state);
+    normalizeStateInPlace();
+    save();
+    if (currentAuthUser && window.electron?.cloudSave) {
+      const result = await window.electron.cloudSave(S);
+      if (!result?.success) toast('Restored locally, but cloud backup failed. The recovery snapshot remains available.', 'ach');
+    }
+    renderAll();
+    toast('Recovery snapshot restored', 'lvl');
+  } catch (error) {
+    S = previous;
+    toast('Could not restore snapshot: ' + error.message, 'ach');
+  }
+}
+
+async function readAccountLocalState(userId) {
+  const browserState = loadStateFromStorageKey(userStorageKey(userId));
+  let diskState = null;
+  if (window.electron?.loadData) {
+    try {
+      const result = await window.electron.loadData();
+      if (result?.success && result.data) diskState = result.data;
+    } catch {}
+  }
+  return { state: diskState || browserState, diskState, browserState };
 }
 
 async function completeAuthenticatedSession(user) {
   if (!user?.id) return;
   if (tutorialIsOpen) hideTutorialOverlay();
   tutorialAutoStartUser = '';
-  const pendingState = S && S.setupDone ? S : null;
+  const guestState = activeStorageKey === PENDING_KEY && S?.setupDone
+    ? cloneState(S)
+    : cloneState(loadStateFromStorageKey(PENDING_KEY));
   currentAuthUser = user;
-  setActiveStorageUser(user.id);
-  const localUserState = load();
-  let cloudState = null;
-  if (window.electron?.cloudLoad) {
-    const cloudResult = await window.electron.cloudLoad();
-    if (cloudResult?.success && cloudResult.data) cloudState = cloudResult.data;
-  }
-  const localTime = Date.parse(localUserState?.updatedAt || '') || 0;
-  const cloudTime = Date.parse(cloudState?.updatedAt || '') || 0;
-  const pickedCloud = !!cloudState && cloudTime >= localTime;
-  if (pickedCloud) S = cloudState;
-  else if (localUserState) S = localUserState;
-  else if (pendingState) S = pendingState;
-  else S = defaultState(user.name || 'Player');
-  S.setupDone = true;
-  if (!S.name || S.name === 'Player') S.name = sanitizeText(user.name, 48) || 'Player';
-  normalizeStateInPlace();
-  save();
-  if (!pickedCloud && window.electron?.cloudSave) {
-    const cloudSaveResult = await window.electron.cloudSave(S);
-    if (!cloudSaveResult?.success) {
-      setAuthMessage('Signed in, but cloud setup failed: ' + (cloudSaveResult?.error || 'Unknown error'), true);
-      return;
+  migrationInProgress = true;
+  try {
+    const accountLocal = await readAccountLocalState(user.id);
+    let cloudState = null;
+    if (window.electron?.cloudLoad) {
+      const cloudResult = await window.electron.cloudLoad();
+      if (!cloudResult?.success) throw new Error('Could not safely read cloud data: ' + (cloudResult?.error || 'Unknown error'));
+      cloudState = cloudResult.data ? cloneState(cloudResult.data) : null;
     }
-  }
-  localStorage.setItem('kairo_has_account', '1');
-  localStorage.removeItem(ONBOARDING_DRAFT_KEY);
-  localStorage.removeItem('kairo_onboarding_draft_v1');
-  localStorage.removeItem(PENDING_KEY);
-  localStorage.removeItem(LEGACY_KEY);
-  returningLogin = false;
-  document.getElementById('setup').style.display = 'none';
-  setSetupBackgroundInert(false);
-  initApp();
-  toast(`Welcome${user.name ? `, ${user.name.split(' ')[0]}` : ''}. Your Kairo is synced.`, 'lvl');
-}
+    const deviceState = guestState || cloneState(accountLocal.state);
+    let choice = cloudState && deviceState ? '' : (cloudState ? 'cloud' : 'device');
 
-function showLoginGate(isReturning = true) {
-  if (tutorialIsOpen) hideTutorialOverlay();
-  tutorialAutoStartUser = '';
-  returningLogin = isReturning;
-  setupStep = SETUP_STEPS - 1;
-  document.getElementById('setup').style.display = 'flex';
-  const button = document.getElementById('google-signin-btn');
-  if (button) button.disabled = false;
-  setAuthMessage(authConfigured
-    ? 'Your Google password is never shared with Kairo.'
-    : 'Google sign-in needs the app owner to finish Supabase configuration.', !authConfigured);
-  renderSetupStep();
+    if (deviceState) await createRecoverySnapshot('device-before-account-migration', deviceState, guestState ? 'guest' : user.id);
+    if (cloudState) await createRecoverySnapshot('cloud-before-account-migration', cloudState, user.id);
+    if (accountLocal.state && guestState) {
+      await createRecoverySnapshot('account-local-before-guest-import', accountLocal.state, user.id);
+    }
+
+    if (!choice) choice = await requestMigrationChoice(deviceState, cloudState);
+    if (choice === 'cancel') throw new Error('You cancelled the data choice');
+    const selectedState = choice === 'cloud'
+      ? cloudState
+      : (deviceState || defaultState(user.name || 'Player'));
+
+    setActiveStorageUser(user.id);
+    S = cloneState(selectedState);
+    S.setupDone = true;
+    if (!S.name || S.name === 'Player') S.name = sanitizeText(user.name, 48) || 'Player';
+    normalizeStateInPlace();
+    // The chosen state now belongs to the account, so writes are safe again.
+    migrationInProgress = false;
+    save();
+
+    let cloudSaveWarning = '';
+    if (choice === 'device' && window.electron?.cloudSave) {
+      const cloudSaveResult = await window.electron.cloudSave(S);
+      if (!cloudSaveResult?.success) cloudSaveWarning = cloudSaveResult?.error || 'Unknown cloud error';
+    }
+    localStorage.setItem('kairo_has_account', '1');
+    localStorage.removeItem(ONBOARDING_DRAFT_KEY);
+    localStorage.removeItem('kairo_onboarding_draft_v1');
+    returningLogin = false;
+    document.getElementById('setup').style.display = 'none';
+    setSetupBackgroundInert(false);
+    initApp();
+    if (cloudSaveWarning) {
+      toast('Signed in locally, but cloud backup failed: ' + cloudSaveWarning + '. Your guest profile and snapshots are safe.', 'ach');
+    } else {
+      toast(`Welcome${user.name ? `, ${user.name.split(' ')[0]}` : ''}. Backup & Sync is active.`, 'lvl');
+    }
+  } catch (error) {
+    try { await window.electron?.signOut?.(); } catch {}
+    currentAuthUser = null;
+    setActiveStorageUser(null);
+    // Sign-out cleared the account session, so the guest profile can persist again.
+    migrationInProgress = false;
+    S = guestState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
+    normalizeStateInPlace();
+    if (S.setupDone) {
+      document.getElementById('setup').style.display = 'none';
+      setSetupBackgroundInert(false);
+      initApp();
+    }
+    toast('Backup & Sync was cancelled safely: ' + error.message, 'ach');
+  } finally {
+    migrationInProgress = false;
+  }
 }
 
 function restartOnboarding() {
@@ -2295,8 +2503,8 @@ function previousTutorialStep() {
 
 function maybeStartTutorial() {
   const state = S?.tutorial;
-  const userKey = String(currentAuthUser?.id || '');
-  if (!userKey || !S?.setupDone || !state?.autoStart
+  const userKey = String(currentAuthUser?.id || 'guest');
+  if (!S?.setupDone || !state?.autoStart
     || state.completedVersion >= TUTORIAL_VERSION || state.skippedVersion >= TUTORIAL_VERSION
     || tutorialAutoStartUser === userKey) return;
   tutorialAutoStartUser = userKey;
@@ -2346,7 +2554,7 @@ window.addEventListener('resize', scheduleTutorialSpotlightRefresh);
 window.addEventListener('scroll', scheduleTutorialSpotlightRefresh, true);
 
 async function signOutAccount() {
-  if (!confirm('Sign out of this Kairo account on this device? Your synced data will stay in your account.')) return;
+  if (!confirm('Sign out of this Google account? You will return to the local guest profile on this device.')) return;
   if (window.electron?.cloudSave) {
     const syncResult = await window.electron.cloudSave(S);
     if (!syncResult?.success) {
@@ -2361,8 +2569,20 @@ async function signOutAccount() {
   currentAuthUser = null;
   tutorialAutoStartUser = '';
   setActiveStorageUser(null);
-  S = defaultState();
-  showLoginGate(true);
+  const guestDiskState = await loadFromDisk();
+  S = guestDiskState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
+  normalizeStateInPlace();
+  returningLogin = false;
+  if (S.setupDone) {
+    document.getElementById('setup').style.display = 'none';
+    setSetupBackgroundInert(false);
+    initApp();
+    toast('Signed out. Your local guest profile is active.', 'xp');
+  } else {
+    setupStep = 0;
+    document.getElementById('setup').style.display = 'flex';
+    if (!restoreOnboardingDraft()) renderSetupStep();
+  }
 }
 
 function initApp() {
@@ -4062,6 +4282,7 @@ function buyPotion(id) {
 // ─── SETTINGS ────────────────────────────────────────────────────────────────
 function renderSettings() {
   renderAccountSettings();
+  renderMigrationSnapshots();
   const nameInput = document.getElementById('set-name');
   if (nameInput && document.activeElement !== nameInput && nameInput.dataset.dirty !== 'true') {
     nameInput.value = S.name;
@@ -4129,13 +4350,18 @@ function renderAccountSettings() {
   const email = document.getElementById('account-email');
   const avatar = document.getElementById('account-avatar');
   const status = document.getElementById('account-sync-status');
+  const sync = document.getElementById('account-sync-btn');
   const signout = document.getElementById('account-signout-btn');
-  if (!name || !email || !avatar || !status || !signout) return;
+  if (!name || !email || !avatar || !status || !sync || !signout) return;
   if (!currentAuthUser) {
-    name.textContent = 'Not signed in';
-    email.textContent = 'Sign in to keep each workspace private and synced.';
+    name.textContent = 'Local profile';
+    email.textContent = 'Saved on this device. Google backup is optional.';
     avatar.textContent = 'K';
-    status.textContent = 'LOCAL';
+    status.textContent = 'LOCAL ONLY';
+    status.style.color = 'var(--amber)';
+    sync.style.display = 'inline-flex';
+    sync.disabled = !authConfigured;
+    sync.title = authConfigured ? 'Back up and sync with Google' : 'Cloud backup is currently unavailable';
     signout.style.display = 'none';
     return;
   }
@@ -4143,6 +4369,7 @@ function renderAccountSettings() {
   email.textContent = currentAuthUser.email || 'Google account';
   status.textContent = 'SYNCED';
   status.style.color = 'var(--green)';
+  sync.style.display = 'none';
   signout.style.display = 'inline-flex';
   avatar.textContent = (currentAuthUser.name || currentAuthUser.email || 'K').charAt(0).toUpperCase();
 }
@@ -5011,14 +5238,25 @@ function closeModal(id) {
 
 document.querySelectorAll('.modal-bg').forEach((m) => {
   m.addEventListener('click', (e) => {
-    if (e.target === m) m.classList.remove('open');
+    if (e.target !== m) return;
+    if (m.id === 'migration-choice-modal') {
+      resolveMigrationChoice('cancel');
+      return;
+    }
+    m.classList.remove('open');
   });
 });
 
 document.addEventListener('keydown', event => {
   if (event.key !== 'Escape') return;
+  const migrationModal = document.getElementById('migration-choice-modal');
+  if (migrationModal?.classList.contains('open')) {
+    resolveMigrationChoice('cancel');
+    return;
+  }
   const open = document.querySelector('.modal-bg.open');
-  if (open) closeModal(open.id);
+  if (!open) return;
+  closeModal(open.id);
 });
 
 // ─── TOAST ───────────────────────────────────────────────────────────────────
@@ -6056,8 +6294,8 @@ async function bootstrapApp() {
   const pendingState = S;
   if (window.electron?.onAuthChanged) {
     window.electron.onAuthChanged(async payload => {
-      const button = document.getElementById('google-signin-btn');
-      if (button) button.disabled = false;
+      [document.getElementById('google-signin-btn'), document.getElementById('account-sync-btn')]
+        .filter(Boolean).forEach(button => { button.disabled = false; });
       if (!payload?.success) {
         setAuthMessage(payload?.error || 'Google sign-in failed.', true);
         return;
@@ -6092,35 +6330,14 @@ async function bootstrapApp() {
   setActiveStorageUser(null);
   const pendingDiskState = await loadFromDisk();
   S = pendingDiskState || load() || defaultState();
-  if (S.setupDone && S.onboarding && localStorage.getItem('kairo_has_account') !== '1') {
-    setupPurpose = S.onboarding.purpose || 'consistency';
-    setupSchedule = S.onboarding.schedule || 'morning';
-    selectedCls = S.cls || 'Builder';
-    setupPresentation = S.character?.presentation === 'feminine' ? 'feminine' : 'masculine';
-    setupTutorId = TUTORS[S.tutorial?.tutorId] ? S.tutorial.tutorId : (setupPresentation === 'feminine' ? 'eva' : 'david');
-    setupTutorTouched = true;
-    setupFocus = S.focusArea || '';
-    setupMode = S.experienceMode === 'focus' ? 'focus' : 'adventure';
-    if (!restoreOnboardingDraft()) {
-      const nameInput = document.getElementById('setup-name');
-      if (nameInput) nameInput.value = S.name || '';
-      if (setupClassSelect) setupClassSelect.value = selectedCls;
-      selectSetupPresentation(setupPresentation);
-      selectSetupTutor(setupTutorId, true);
-      selectSetupMode(setupMode);
-      buildSetupHabits(new Set((S.habits || []).map(habit => habit.id)));
-      const customFirstAction = (S.habits || []).find(habit => !/^h[1-6]$/.test(habit.id));
-      const ownHabit = document.getElementById('setup-own-habit');
-      if (ownHabit && customFirstAction) ownHabit.value = customFirstAction.name;
-    }
-    showLoginGate(false);
-  } else if (S.setupDone || localStorage.getItem('kairo_has_account') === '1') {
-    showLoginGate(true);
-  } else {
-    if (!restoreOnboardingDraft()) setupStep = 0;
-    renderSetupStep();
+  if (S.setupDone) {
+    normalizeStateInPlace();
     initApp();
+    return;
   }
+  if (!restoreOnboardingDraft()) setupStep = 0;
+  renderSetupStep();
+  initApp();
 }
 
 bootstrapApp();

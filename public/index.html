@@ -865,10 +865,12 @@ body.minimal-mode .min-streak-dot{width:7px;height:7px;border-radius:50%;backgro
 
     <div class="setup-step" data-step="6" style="display:none">
       <div class="setup-title" id="setup-final-title" tabindex="-1">Your Kairo is ready</div>
-      <div class="setup-copy" id="setup-final-copy">You built the starting system. Sign in to save it, then your guide will show you around.</div>
+      <div class="setup-copy" id="setup-final-copy">You built the starting system. It is already saved on this device.</div>
       <div class="setup-summary" id="setup-summary"></div>
-      <button type="button" class="google-btn" id="google-signin-btn" onclick="beginGoogleSignIn()"><span class="google-mark">G</span> Save with Google</button>
-      <div class="auth-message" id="setup-auth-message" role="status" aria-live="polite">Your Google password is never shared with Kairo.</div>
+      <button type="button" class="btn btn-primary" id="continue-guest-btn" onclick="continueAsGuest()" style="width:100%;padding:13px">CONTINUE WITHOUT ACCOUNT →</button>
+      <div style="font-size:9px;color:var(--dim);text-align:center;margin:11px 0 8px">OPTIONAL BACKUP</div>
+      <button type="button" class="google-btn" id="google-signin-btn" onclick="beginGoogleSignIn()"><span class="google-mark">G</span> Backup &amp; Sync with Google</button>
+      <div class="auth-message" id="setup-auth-message" role="status" aria-live="polite">You can connect Google later in Settings. Your Google password is never shared with Kairo.</div>
       <button type="button" class="focus-link" id="setup-start-over" style="display:block;margin:12px auto 0" onclick="restartOnboarding()">Start over</button>
     </div>
 
@@ -1155,8 +1157,9 @@ body.minimal-mode .min-streak-dot{width:7px;height:7px;border-radius:50%;backgro
       <div class="account-avatar" id="account-avatar">K</div>
       <div style="flex:1;min-width:180px">
         <div id="account-name" style="font-size:14px;font-weight:650">Not signed in</div>
-        <div id="account-email" style="font-size:12px;color:var(--muted);margin-top:3px">Sign in to sync your Kairo securely.</div>
+        <div id="account-email" style="font-size:12px;color:var(--muted);margin-top:3px">Your data is saved locally on this device.</div>
       </div>
+      <button class="btn btn-primary" id="account-sync-btn" onclick="beginGoogleSignIn()">BACKUP &amp; SYNC</button>
       <button class="btn btn-ghost" id="account-signout-btn" onclick="signOutAccount()" style="display:none">SIGN OUT</button>
     </div>
   </div>
@@ -1279,6 +1282,7 @@ body.minimal-mode .min-streak-dot{width:7px;height:7px;border-radius:50%;backgro
       <button class="btn btn-ghost" style="border-color:rgba(255,85,85,.3);color:var(--red)" onclick="resetAll()">⚠ RESET ALL DATA</button>
     </div>
     <div style="font-size:10px;color:var(--muted);margin-top:8px;line-height:1.6">Your data is auto-saved. Use export/import to backup or transfer your profile.</div>
+    <div id="migration-snapshots" style="margin-top:14px"></div>
   </div>
 
   <div class="card g1">
@@ -1288,6 +1292,23 @@ body.minimal-mode .min-streak-dot{width:7px;height:7px;border-radius:50%;backgro
       <div id="app-platform">Desktop App</div>
       <div>Last saved: <span id="last-saved" style="color:var(--text)">just now</span></div>
     </div>
+  </div>
+</div>
+
+<!-- ACCOUNT MIGRATION CHOICE -->
+<div class="modal-bg" id="migration-choice-modal" style="z-index:13000">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="migration-choice-title" style="width:520px">
+    <div class="modal-title" id="migration-choice-title">CHOOSE WHICH DATA TO USE</div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.65;margin-bottom:14px">This Google account already has Kairo data. Recovery snapshots were created before anything changes.</div>
+    <div class="setup-choice-grid" style="margin-bottom:14px">
+      <div class="setup-summary-item"><div class="setup-summary-label">THIS DEVICE</div><div class="setup-summary-value" id="migration-device-summary">Local progress</div></div>
+      <div class="setup-summary-item"><div class="setup-summary-label">CLOUD</div><div class="setup-summary-value" id="migration-cloud-summary">Saved account progress</div></div>
+    </div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button class="btn btn-primary" id="migration-use-device" onclick="resolveMigrationChoice('device')" style="padding:12px">KEEP THIS DEVICE</button>
+      <button class="btn btn-ghost" id="migration-use-cloud" onclick="resolveMigrationChoice('cloud')" style="padding:12px">USE CLOUD DATA</button>
+    </div>
+    <button type="button" class="focus-link" id="migration-cancel" onclick="resolveMigrationChoice('cancel')" style="display:block;margin:12px auto 0">Cancel — stay signed out on this device</button>
   </div>
 </div>
 
