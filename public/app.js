@@ -2842,6 +2842,7 @@ function renderTopBar() {
       ? `<span style="font-size:8px;padding:1px 6px;border-radius:3px;background:rgba(${hexToRgb(f.color)},0.12);color:${f.color};border:0.5px solid rgba(${hexToRgb(f.color)},0.3);letter-spacing:.08em;margin-left:6px">${f.icon} ${f.name}</span>`
       : '';
   }
+  renderCloudSyncLine();
 }
 
 let _prevStats = {};
@@ -4548,6 +4549,95 @@ async function setReminderPrefs() {
   toast(enabled.checked ? `Reminder set for ${S.preferences.reminders.time}` : 'Reminders turned off', 'xp');
 }
 
+// ─── CLOUD SYNC STATUS (renderer side) ───────────────────────────────────────
+let cloudSyncState = { status: 'idle', lastSyncedAt: '', lastError: '', pending: false };
+let cloudErrorToastShown = false;
+
+function renderCloudSyncLine() {
+  const line = document.getElementById('cloud-sync-line');
+  const chip = document.getElementById('top-cloud-sync');
+  if (!currentAuthUser || !window.electron?.retryCloudSync) {
+    if (line) line.style.display = 'none';
+    if (chip) chip.style.display = 'none';
+    cloudErrorToastShown = false;
+    return;
+  }
+  const st = cloudSyncState.status;
+  let lineText = '✓ Backup & Sync active';
+  let chipText = 'BACKUP READY';
+  let tone = 'synced';
+  if (st === 'syncing') {
+    lineText = 'Syncing to cloud…';
+    chipText = 'SYNCING…';
+    tone = 'pending';
+  } else if (st === 'error') {
+    lineText = '⚠ Not synced — tap to try again';
+    chipText = '⚠ NOT SYNCED';
+    tone = 'error';
+  } else if (cloudSyncState.pending) {
+    lineText = 'Waiting to sync your latest changes…';
+    chipText = 'SYNC PENDING';
+    tone = 'pending';
+  } else if (cloudSyncState.lastSyncedAt) {
+    const when = new Date(cloudSyncState.lastSyncedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    lineText = `✓ Backed up at ${when}`;
+    chipText = `✓ ${when}`;
+  }
+  if (line) {
+    line.style.display = 'block';
+    line.textContent = lineText;
+    line.style.color = tone === 'error' ? 'var(--red)' : tone === 'pending' ? 'var(--amber)' : 'var(--green)';
+    line.style.cursor = tone === 'error' ? 'pointer' : 'default';
+    line.title = tone === 'error' ? (cloudSyncState.lastError || 'Cloud backup failed') : '';
+  }
+  if (chip) {
+    chip.style.display = 'inline-flex';
+    chip.textContent = chipText;
+    chip.classList.toggle('is-error', tone === 'error');
+    chip.classList.toggle('is-pending', tone === 'pending');
+    chip.classList.toggle('is-synced', tone === 'synced');
+    chip.disabled = tone !== 'error';
+    chip.title = tone === 'error' ? (cloudSyncState.lastError || 'Tap to retry cloud backup') : lineText;
+  }
+}
+
+async function retryCloudSyncNow() {
+  if (cloudSyncState.status !== 'error') return;
+  if (!window.electron?.retryCloudSync) return;
+  const result = await window.electron.retryCloudSync();
+  if (!result?.success) toast(result?.error || 'Could not retry cloud backup', 'ach');
+}
+
+async function pullCloudSyncStatus() {
+  if (!window.electron?.getCloudSyncStatus) return;
+  try {
+    const status = await window.electron.getCloudSyncStatus();
+    if (status?.success) {
+      cloudSyncState = { ...cloudSyncState, ...status };
+      renderCloudSyncLine();
+    }
+  } catch {}
+}
+
+if (window.electron?.onCloudSyncStatus) {
+  window.electron.onCloudSyncStatus(status => {
+    cloudSyncState = status || cloudSyncState;
+    if (currentAuthUser && cloudSyncState.status === 'error') {
+      if (!cloudErrorToastShown) {
+        cloudErrorToastShown = true;
+        toast('Cloud backup is offline. Your changes are saved on this device and will sync when reconnected.', 'ach');
+      }
+    } else if (cloudSyncState.status === 'synced') {
+      cloudErrorToastShown = false;
+    }
+    renderCloudSyncLine();
+  });
+  window.addEventListener('online', () => {
+    if (cloudSyncState.status === 'error' && window.electron?.retryCloudSync) window.electron.retryCloudSync();
+  });
+  void pullCloudSyncStatus();
+}
+
 function setCharacterPresentation(presentation) {
   const next = presentation === 'feminine' ? 'feminine' : 'masculine';
   if (S.character?.presentation === next) return;
@@ -4580,6 +4670,7 @@ function renderAccountSettings() {
     sync.disabled = !authConfigured;
     sync.title = authConfigured ? 'Back up and sync with Google' : 'Cloud backup is currently unavailable';
     signout.style.display = 'none';
+    renderCloudSyncLine();
     return;
   }
   name.textContent = currentAuthUser.name || S.name || 'Kairo user';
@@ -4589,6 +4680,7 @@ function renderAccountSettings() {
   sync.style.display = 'none';
   signout.style.display = 'inline-flex';
   avatar.textContent = (currentAuthUser.name || currentAuthUser.email || 'K').charAt(0).toUpperCase();
+  renderCloudSyncLine();
 }
 
 function saveProfile() {

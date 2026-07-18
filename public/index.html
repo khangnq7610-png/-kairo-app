@@ -32,6 +32,10 @@ body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradi
 .sys.green b{color:var(--green)}
 .sys.purple b{color:var(--purple)}
 .sys.amber b{color:var(--amber)}
+.cloud-sync-chip{display:none;background:rgba(74,158,255,.07);border:1px solid rgba(74,158,255,.22);border-radius:999px;padding:5px 9px;font-family:inherit;font-size:9px;line-height:1;color:var(--muted);letter-spacing:.05em;cursor:default;white-space:nowrap}
+.cloud-sync-chip.is-error{border-color:rgba(255,85,85,.38);background:rgba(255,85,85,.08);color:var(--red);cursor:pointer}
+.cloud-sync-chip.is-pending{color:var(--amber);border-color:rgba(255,183,77,.28);background:rgba(255,183,77,.07)}
+.cloud-sync-chip.is-synced{color:var(--green);border-color:rgba(31,214,138,.25);background:rgba(31,214,138,.07)}
 .online{display:flex;align-items:center;gap:5px;font-size:10px;color:var(--green);letter-spacing:.06em}
 .pulse{width:6px;height:6px;border-radius:50%;background:var(--green);animation:pulse 2s infinite}
 @keyframes pulse{0%,100%{opacity:1;box-shadow:0 0 0 0 rgba(31,214,138,.4)}50%{opacity:.7;box-shadow:0 0 0 4px rgba(31,214,138,0)}}
@@ -1190,6 +1194,7 @@ body.minimal-mode .section-sub{font-size:13px;line-height:1.6}
     <div class="sys amber game-only">GOLD <b id="top-gold">0</b></div>
     <div class="sys game-only" id="top-boost" style="display:none;color:var(--green)">⚡ <b id="top-boost-mult">2x</b> XP</div>
     <div class="sys focus-only" id="top-focus-summary">TODAY <b id="top-today-done">0/0</b></div>
+    <button type="button" class="cloud-sync-chip game-only" id="top-cloud-sync" onclick="retryCloudSyncNow()" aria-live="polite"></button>
     <div class="online game-only"><div class="pulse"></div>ONLINE</div>
   </div>
 </div>
@@ -1433,6 +1438,7 @@ body.minimal-mode .section-sub{font-size:13px;line-height:1.6}
       <button class="btn btn-primary" id="account-sync-btn" onclick="beginGoogleSignIn()">BACKUP &amp; SYNC</button>
       <button class="btn btn-ghost" id="account-signout-btn" onclick="signOutAccount()" style="display:none">SIGN OUT</button>
     </div>
+    <button type="button" id="cloud-sync-line" onclick="retryCloudSyncNow()" style="display:none;margin-top:12px;width:100%;text-align:left;background:var(--s2);border:1px solid var(--border2);border-radius:10px;padding:9px 12px;font-family:inherit;font-size:12px;color:var(--muted);cursor:default"></button>
   </div>
 
   <div class="card g1">

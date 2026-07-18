@@ -11,6 +11,13 @@ contextBridge.exposeInMainWorld('electron', {
   cloudSave: (data) => ipcRenderer.invoke('cloud-save', data),
   saveMigrationSnapshot: (payload) => ipcRenderer.invoke('migration-snapshot-save', payload),
   notify: (payload) => ipcRenderer.invoke('notify', payload),
+  getCloudSyncStatus: () => ipcRenderer.invoke('cloud-sync-status'),
+  retryCloudSync: () => ipcRenderer.invoke('cloud-retry'),
+  onCloudSyncStatus: (callback) => {
+    const listener = (_event, payload) => callback(payload);
+    ipcRenderer.on('cloud-sync-status', listener);
+    return () => ipcRenderer.removeListener('cloud-sync-status', listener);
+  },
   listMigrationSnapshots: () => ipcRenderer.invoke('migration-snapshot-list'),
   loadMigrationSnapshot: (id) => ipcRenderer.invoke('migration-snapshot-load', id),
   onAuthChanged: (callback) => {

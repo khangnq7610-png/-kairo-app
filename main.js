@@ -10,6 +10,7 @@ let dataDir
 let supabase = null
 let currentSession = null
 let cloudSaveTimer = null
+let cloudWritesBlocked = false
 const activeNotifications = new Set()
 const AUTH_SCHEME = 'kairo'
 const APP_USER_MODEL_ID = 'com.kairo.app'
@@ -102,7 +103,11 @@ async function initAuth() {
       currentSession = { ...currentSession, user: verified.data.user }
     }
   }
-  supabase.auth.onAuthStateChange((_event, session) => { currentSession = session || null })
+  supabase.auth.onAuthStateChange((_event, session) => {
+    const previousUserId = currentUserId()
+    currentSession = session || null
+    if (previousUserId !== currentUserId()) clearCloudQueue()
+  })
 }
 
 function userSaveName(userId) {
@@ -189,20 +194,134 @@ function writeStateToDisk(data, userId = currentUserId()) {
   fs.renameSync(temp, target)
 }
 
-async function saveStateToCloud(data, expectedUserId = currentUserId()) {
+const activeCloudWrites = new Set()
+
+async function saveStateToCloud(data, expectedUserId = currentUserId(), signal = null) {
+  const operation = (async () => {
+    const userId = currentUserId()
+    if (!supabase || !userId || userId !== expectedUserId) return { success: false, error: 'Auth session changed before save' }
+    if (cloudWritesBlocked) return { success: false, error: 'Cloud writes are temporarily paused' }
+    if (Buffer.byteLength(JSON.stringify(data), 'utf8') > 5 * 1024 * 1024) throw new Error('Save is larger than 5 MB')
+    let query = supabase.from('user_states').upsert({ user_id: userId, state: data, updated_at: new Date().toISOString() })
+    if (signal) query = query.abortSignal(signal)
+    const { error } = await query
+    if (error) throw error
+    return { success: true }
+  })()
+  activeCloudWrites.add(operation)
+  try {
+    return await operation
+  } finally {
+    activeCloudWrites.delete(operation)
+  }
+}
+
+async function waitForActiveCloudWrites() {
+  if (!activeCloudWrites.size) return
+  await Promise.allSettled([...activeCloudWrites])
+}
+
+// ─── CLOUD SYNC STATE ────────────────────────────────────────────────────────
+// Background saves used to swallow errors: a network drop meant "Backup &
+// Sync" silently stopped backing up. This small state machine retries with
+// backoff and keeps the renderer informed so the UI can show "not synced".
+const CLOUD_RETRY_DELAYS_MS = [30000, 60000, 120000, 300000]
+let cloudRetryTimer = null
+let latestCloudSave = null
+let cloudSaveRevision = 0
+let cloudSyncGeneration = 0
+let cloudSaveAbortController = null
+let cloudSaveInFlight = null
+let lastCloudSignature = ''
+const cloudSync = { status: 'idle', lastError: '', lastSyncedAt: '', retryCount: 0, pending: false }
+
+function cloudStateSignature(data) {
+  const comparable = { ...data }
+  delete comparable.updatedAt
+  return crypto.createHash('sha256').update(JSON.stringify(comparable)).digest('hex')
+}
+
+function setCloudSyncState(patch) {
+  Object.assign(cloudSync, patch)
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('cloud-sync-status', { ...cloudSync })
+  }
+}
+
+function clearCloudQueue(status = 'idle') {
+  clearTimeout(cloudSaveTimer)
+  clearTimeout(cloudRetryTimer)
+  cloudSaveTimer = null
+  cloudRetryTimer = null
+  cloudSyncGeneration += 1
+  if (cloudSaveAbortController) cloudSaveAbortController.abort()
+  const settlingWrite = cloudSaveInFlight
+  latestCloudSave = null
+  lastCloudSignature = ''
+  setCloudSyncState({ status, lastError: '', lastSyncedAt: '', retryCount: 0, pending: false })
+  return settlingWrite ? settlingWrite.catch(() => {}) : Promise.resolve()
+}
+
+async function attemptCloudSave() {
+  const queued = latestCloudSave
   const userId = currentUserId()
-  if (!supabase || !userId || userId !== expectedUserId) return { success: false, error: 'Auth session changed before save' }
-  if (Buffer.byteLength(JSON.stringify(data), 'utf8') > 5 * 1024 * 1024) throw new Error('Save is larger than 5 MB')
-  const { error } = await supabase.from('user_states').upsert({ user_id: userId, state: data, updated_at: new Date().toISOString() })
-  if (error) throw error
-  return { success: true }
+  if (!supabase || !userId || !queued) return
+  if (queued.userId !== userId) {
+    clearCloudQueue()
+    return
+  }
+  if (cloudSync.status === 'syncing') return
+  clearTimeout(cloudRetryTimer)
+  cloudRetryTimer = null
+  const generation = cloudSyncGeneration
+  const controller = new AbortController()
+  cloudSaveAbortController = controller
+  setCloudSyncState({ status: 'syncing', pending: true })
+  const savePromise = saveStateToCloud(queued.data, queued.userId, controller.signal)
+  cloudSaveInFlight = savePromise
+  try {
+    const result = await savePromise
+    if (generation !== cloudSyncGeneration || queued.userId !== currentUserId()) return
+    if (!result || result.success !== true) throw new Error(result?.error || 'Cloud save failed')
+    const syncedAt = new Date().toISOString()
+    lastCloudSignature = queued.signature
+    // Newer data arrived while this attempt was in flight — save it too.
+    if (latestCloudSave?.revision !== queued.revision) {
+      setCloudSyncState({ status: 'idle', lastError: '', lastSyncedAt: syncedAt, retryCount: 0, pending: true })
+      void attemptCloudSave()
+    } else {
+      latestCloudSave = null
+      setCloudSyncState({ status: 'synced', lastError: '', lastSyncedAt: syncedAt, retryCount: 0, pending: false })
+    }
+  } catch (error) {
+    if (generation !== cloudSyncGeneration || queued.userId !== currentUserId()) return
+    if (String(error.message).includes('Auth session changed')) {
+      clearCloudQueue()
+      return
+    }
+    const retryCount = cloudSync.retryCount + 1
+    const delay = CLOUD_RETRY_DELAYS_MS[Math.min(retryCount - 1, CLOUD_RETRY_DELAYS_MS.length - 1)]
+    setCloudSyncState({ status: 'error', lastError: String(error.message || 'Cloud save failed'), retryCount, pending: true })
+    cloudRetryTimer = setTimeout(() => { attemptCloudSave() }, delay)
+  } finally {
+    if (cloudSaveInFlight === savePromise) cloudSaveInFlight = null
+    if (cloudSaveAbortController === controller) cloudSaveAbortController = null
+  }
 }
 
 function scheduleCloudSave(data) {
-  const scheduledUserId = currentUserId()
-  if (!supabase || !scheduledUserId) return
+  const userId = currentUserId()
+  if (!supabase || !userId || cloudWritesBlocked) return
+  const signature = cloudStateSignature(data)
+  if (!latestCloudSave && signature === lastCloudSignature) return
+  latestCloudSave = { userId, data, signature, revision: ++cloudSaveRevision }
+  setCloudSyncState({ pending: true })
+  // A newer state should replace the queued payload without collapsing the
+  // current offline backoff window.
+  if (cloudSync.status === 'error' && cloudRetryTimer) return
   clearTimeout(cloudSaveTimer)
-  cloudSaveTimer = setTimeout(() => { saveStateToCloud(data, scheduledUserId).catch(() => {}) }, 800)
+  if (cloudSync.status === 'syncing') return
+  cloudSaveTimer = setTimeout(() => { attemptCloudSave() }, 800)
 }
 
 async function handleAuthCallback(rawUrl) {
@@ -245,6 +364,9 @@ function createWindow() {
     if (url !== mainWindow.webContents.getURL()) event.preventDefault()
   })
   mainWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
+  mainWindow.webContents.on('did-finish-load', () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud-sync-status', { ...cloudSync })
+  })
   mainWindow.on('closed', () => { mainWindow = null })
 }
 
@@ -255,6 +377,7 @@ function isTrustedSender(event) {
 ipcMain.handle('save-data', async (event, data) => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
+    if (cloudWritesBlocked) throw new Error('Saving is temporarily paused')
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid data')
     writeStateToDisk(data)
     scheduleCloudSave(data)
@@ -309,10 +432,30 @@ ipcMain.handle('migration-snapshot-load', async (event, id) => {
   }
 })
 
-ipcMain.handle('clear-data', async (event) => {
+ipcMain.handle('cloud-sync-status', async (event) => {
+  if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
+  return { success: true, ...cloudSync }
+})
+
+ipcMain.handle('cloud-retry', async (event) => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
-    clearTimeout(cloudSaveTimer)
+    if (!supabase || !currentUserId()) return { success: false, error: 'Not signed in' }
+    if (!latestCloudSave) return { success: true, status: cloudSync.status }
+    cloudSync.retryCount = 0
+    void attemptCloudSave()
+    return { success: true }
+  } catch (error) {
+    return { success: false, error: error.message }
+  }
+})
+
+ipcMain.handle('clear-data', async (event) => {
+  if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
+  cloudWritesBlocked = true
+  try {
+    await clearCloudQueue()
+    await waitForActiveCloudWrites()
     const paths = savePaths()
     for (const file of [paths.target, paths.temp, paths.backup]) {
       if (fs.existsSync(file)) fs.unlinkSync(file)
@@ -324,6 +467,8 @@ ipcMain.handle('clear-data', async (event) => {
     return { success: true }
   } catch (e) {
     return { success: false, error: e.message }
+  } finally {
+    cloudWritesBlocked = false
   }
 })
 
@@ -351,14 +496,17 @@ ipcMain.handle('auth-google', async (event) => {
 
 ipcMain.handle('auth-sign-out', async (event) => {
   if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
-  clearTimeout(cloudSaveTimer)
+  cloudWritesBlocked = true
   let warning = ''
   try {
+    await clearCloudQueue()
+    await waitForActiveCloudWrites()
     if (supabase) await supabase.auth.signOut({ scope: 'local' })
   } catch (error) {
     warning = error.message
   } finally {
     currentSession = null
+    cloudWritesBlocked = false
   }
   return { success: true, warning }
 })
@@ -378,8 +526,21 @@ ipcMain.handle('cloud-load', async (event) => {
 ipcMain.handle('cloud-save', async (event, data) => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
+    if (cloudWritesBlocked) throw new Error('Cloud writes are temporarily paused')
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid data')
-    return await saveStateToCloud(data)
+    const userId = currentUserId()
+    const result = await saveStateToCloud(data, userId)
+    if (result?.success && userId === currentUserId()) {
+      lastCloudSignature = cloudStateSignature(data)
+      setCloudSyncState({
+        status: latestCloudSave ? cloudSync.status : 'synced',
+        lastError: '',
+        lastSyncedAt: new Date().toISOString(),
+        retryCount: latestCloudSave ? cloudSync.retryCount : 0,
+        pending: !!latestCloudSave,
+      })
+    }
+    return result
   } catch (error) {
     return { success: false, error: error.message }
   }
