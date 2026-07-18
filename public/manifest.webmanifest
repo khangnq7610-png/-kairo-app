@@ -1,0 +1,26 @@
+{
+  "id": "./",
+  "name": "Kairo — Focus or Adventure",
+  "short_name": "Kairo",
+  "description": "Build habits, complete goals, and turn progress into a calm focus space or an RPG adventure.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#08080e",
+  "theme_color": "#08080e",
+  "icons": [
+    {
+      "src": "icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
