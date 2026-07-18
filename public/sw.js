@@ -1,6 +1,6 @@
 // Kairo PWA shell. Bump CACHE_VERSION whenever a shipped static asset changes.
 const CACHE_PREFIX = 'kairo-pwa-';
-const CACHE_VERSION = 'shell-v5';
+const CACHE_VERSION = 'shell-v6';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const INDEX_URL = new URL('./index.html', self.registration.scope).href;
 const CORE_ASSETS = [
@@ -35,12 +35,16 @@ async function networkFirstNavigation(request, url) {
   const cache = await caches.open(CACHE_NAME);
   try {
     const response = await fetch(request);
+    // Cache under the page's own URL. Aliasing every navigation to INDEX_URL
+    // would let one HTML page (e.g. landing.html) shadow the app shell offline.
     if (!isOAuthNavigation(url) && canCache(response)) {
-      await cache.put(INDEX_URL, response.clone());
+      await cache.put(request, response.clone());
     }
     return response;
   } catch {
-    return (await cache.match(INDEX_URL)) || Response.error();
+    return (await cache.match(request))
+      || (await cache.match(INDEX_URL))
+      || Response.error();
   }
 }
 

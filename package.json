@@ -31,7 +31,8 @@
       "preload.js",
       "auth-config.json",
       "public/**/*",
-      "!public/assets/kairo-starter-avatars.png"
+      "!public/assets/kairo-starter-avatars.png",
+      "!public/landing.html"
     ],
     "win": {
       "target": [

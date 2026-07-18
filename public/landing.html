@@ -1,0 +1,249 @@
+<!DOCTYPE html>
+<!--
+  Kairo landing / download page.
+
+  BEFORE PUBLISHING: replace YOUR-GITHUB-USERNAME below with your real GitHub
+  username (search for it - it appears twice, in the two download links).
+  The "Try in browser" link is relative, so it works as soon as this file is
+  deployed next to index.html - nothing to edit there.
+-->
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kairo — Turn life into a game</title>
+<meta name="description" content="A habit and goal tracker with two faces: a calm focus space, or an RPG adventure. Free, local-first, no account required.">
+<meta name="theme-color" content="#08080e">
+<link rel="icon" href="icon-192.png">
+
+<meta property="og:title" content="Kairo — Turn life into a game">
+<meta property="og:description" content="A habit and goal tracker with two faces: a calm focus space, or an RPG adventure. Free, local-first, no account required.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="icon-512.png">
+
+<style>
+:root{
+  --bg:#08080e;--s1:#0f0f1a;--s2:#14141f;--s3:#1a1a28;
+  --blue:#4a9eff;--purple:#8b7fff;--green:#1fd68a;
+  --amber:#f5a623;
+  --border:rgba(74,158,255,0.15);--border2:rgba(74,158,255,0.08);
+  --text:#dde2f0;--muted:#979dbc;--dim:#858cac;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{
+  font-family:'Cascadia Code','SFMono-Regular',Consolas,'Liberation Mono',monospace;
+  background:var(--bg);color:var(--text);font-size:14px;line-height:1.65;
+  min-height:100vh;overflow-x:hidden;
+  -webkit-font-smoothing:antialiased;
+}
+/* scanline overlay - same texture as the app */
+body::before{
+  content:'';position:fixed;inset:0;pointer-events:none;z-index:100;
+  background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.03) 2px,rgba(0,0,0,0.03) 4px);
+}
+/* ambient glow */
+body::after{
+  content:'';position:fixed;top:-30vh;left:50%;transform:translateX(-50%);
+  width:min(900px,120vw);height:70vh;pointer-events:none;z-index:0;
+  background:radial-gradient(ellipse at center,rgba(74,158,255,.10),transparent 68%);
+}
+.wrap{position:relative;z-index:1;max-width:760px;margin:0 auto;padding:0 22px}
+
+/* ---------- header ---------- */
+header{padding:26px 0;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.logo{font-size:12px;font-weight:600;color:var(--blue);letter-spacing:.18em}
+.logo span{color:var(--dim)}
+.gh-link{
+  font-size:11px;color:var(--muted);text-decoration:none;letter-spacing:.06em;
+  padding:7px 12px;border:1px solid var(--border2);border-radius:7px;transition:all .15s;
+}
+.gh-link:hover{color:var(--text);border-color:var(--border);background:var(--s2)}
+
+/* ---------- hero ---------- */
+.hero{padding:64px 0 56px;text-align:center}
+.eyebrow{
+  display:inline-block;font-size:10px;letter-spacing:.16em;color:var(--blue);
+  border:1px solid var(--border);background:rgba(74,158,255,.06);
+  padding:6px 13px;border-radius:999px;margin-bottom:26px;
+}
+h1{
+  font-size:clamp(30px,7vw,50px);line-height:1.12;font-weight:650;letter-spacing:-.02em;
+  margin-bottom:20px;
+}
+h1 em{font-style:normal;color:var(--blue)}
+.sub{
+  font-size:15px;color:var(--muted);max-width:480px;margin:0 auto 38px;line-height:1.7;
+}
+
+/* ---------- buttons ---------- */
+.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap;margin-bottom:16px}
+.btn{
+  display:inline-flex;align-items:center;gap:9px;
+  font-family:inherit;font-size:13px;letter-spacing:.04em;text-decoration:none;
+  padding:14px 24px;border-radius:9px;cursor:pointer;transition:all .18s;
+  min-height:48px;
+}
+.btn-primary{
+  background:rgba(74,158,255,.12);border:1px solid rgba(74,158,255,.40);color:var(--blue);
+  font-weight:650;
+}
+.btn-primary:hover{
+  background:rgba(74,158,255,.20);border-color:rgba(74,158,255,.62);
+  transform:translateY(-1px);box-shadow:0 6px 22px rgba(74,158,255,.16);
+}
+.btn-ghost{background:var(--s2);border:1px solid var(--border2);color:var(--muted)}
+.btn-ghost:hover{color:var(--text);border-color:var(--border);background:var(--s3);transform:translateY(-1px)}
+.btn svg{flex-shrink:0}
+.cta-note{font-size:11px;color:var(--dim);letter-spacing:.03em}
+.cta-note a{color:var(--muted);text-decoration:none;border-bottom:1px dotted var(--border)}
+.cta-note a:hover{color:var(--blue)}
+
+/* ---------- two modes ---------- */
+.section{padding:52px 0}
+.section-label{
+  font-size:10px;color:var(--blue);letter-spacing:.14em;margin-bottom:22px;text-align:center;
+}
+.modes{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.mode{
+  background:linear-gradient(150deg,var(--s2),var(--s1));
+  border:1px solid var(--border2);border-radius:14px;padding:24px;
+  transition:border-color .2s,transform .2s;
+}
+.mode:hover{border-color:var(--border);transform:translateY(-2px)}
+.mode-tag{font-size:9px;letter-spacing:.13em;margin-bottom:12px}
+.mode-adventure .mode-tag{color:var(--purple)}
+.mode-focus .mode-tag{color:var(--green)}
+.mode h3{font-size:16px;font-weight:650;margin-bottom:9px;letter-spacing:-.01em}
+.mode p{font-size:13px;color:var(--muted);line-height:1.68}
+
+/* ---------- feature list ---------- */
+.features{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:2px 26px;list-style:none}
+.features li{
+  font-size:13px;color:var(--muted);padding:9px 0 9px 22px;position:relative;
+}
+.features li::before{
+  content:'▸';position:absolute;left:0;top:9px;color:var(--blue);font-size:11px;
+}
+.features b{color:var(--text);font-weight:600}
+
+/* ---------- privacy callout ---------- */
+.callout{
+  border:1px solid var(--border2);border-left:2px solid var(--green);
+  background:var(--s1);border-radius:0 12px 12px 0;padding:20px 22px;
+}
+.callout-title{font-size:10px;color:var(--green);letter-spacing:.13em;margin-bottom:10px}
+.callout p{font-size:13px;color:var(--muted);line-height:1.7}
+
+/* ---------- footer ---------- */
+footer{
+  padding:38px 0 46px;margin-top:34px;border-top:1px solid var(--border2);
+  display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap;
+}
+footer p{font-size:11px;color:var(--dim);letter-spacing:.04em}
+footer a{color:var(--muted);text-decoration:none}
+footer a:hover{color:var(--blue)}
+
+@media (max-width:560px){
+  .hero{padding:44px 0 40px}
+  .btn{width:100%;justify-content:center}
+  .cta{flex-direction:column}
+}
+@media (prefers-reduced-motion:reduce){
+  *{transition:none!important;animation:none!important}
+  html{scroll-behavior:auto}
+}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header>
+    <div class="logo">KAIRO<span>_</span></div>
+    <a class="gh-link" href="https://github.com/YOUR-GITHUB-USERNAME/kairo-app" target="_blank" rel="noopener">Source</a>
+  </header>
+
+  <section class="hero">
+    <div class="eyebrow">FREE · NO ACCOUNT NEEDED</div>
+    <h1>Turn life into <em>a game</em>.</h1>
+    <p class="sub">
+      Kairo tracks your habits and goals, then shows your progress the way you
+      want it — as a calm focus space, or as an RPG adventure with XP and levels.
+    </p>
+
+    <div class="cta">
+      <a class="btn btn-primary" href="https://github.com/YOUR-GITHUB-USERNAME/kairo-app/releases/latest" target="_blank" rel="noopener">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+          <path d="M8 1v8.5m0 0L4.5 6M8 9.5 11.5 6" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+          <path d="M2 11v2.5h12V11" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linecap="round"/>
+        </svg>
+        Download for Windows
+      </a>
+      <a class="btn btn-ghost" href="./">
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="8" cy="8" r="6.4"/><path d="M1.6 8h12.8M8 1.6c1.7 1.8 2.6 4 2.6 6.4S9.7 12.6 8 14.4C6.3 12.6 5.4 10.4 5.4 8S6.3 3.4 8 1.6z"/>
+        </svg>
+        Try in browser
+      </a>
+    </div>
+    <p class="cta-note">
+      Windows 10/11 · ~90 MB · Works offline ·
+      <a href="./">no install needed in the browser</a>
+    </p>
+  </section>
+
+  <section class="section">
+    <div class="section-label">TWO WAYS TO SEE THE SAME DAY</div>
+    <div class="modes">
+      <div class="mode mode-adventure">
+        <div class="mode-tag">ADVENTURE MODE</div>
+        <h3>Your life, with a health bar</h3>
+        <p>
+          Earn XP for every habit you keep. Level up, grow your stats, and watch
+          your character react to how the day is going.
+        </p>
+      </div>
+      <div class="mode mode-focus">
+        <div class="mode-tag">FOCUS MODE</div>
+        <h3>Quiet, when you need quiet</h3>
+        <p>
+          One switch hides every game element. What's left is a clean tracker in
+          three calm palettes — warm paper, mono, or sage. Nothing is deleted;
+          flip back any time.
+        </p>
+      </div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="section-label">WHAT'S INSIDE</div>
+    <ul class="features">
+      <li><b>Habits &amp; streaks</b> — daily checklist that remembers your run</li>
+      <li><b>Goals</b> — break big things into steps you can finish</li>
+      <li><b>Gentle reminders</b> — one nudge a day, and a streak guard</li>
+      <li><b>Runs in the tray</b> — close the window, keep the reminders</li>
+      <li><b>Optional cloud backup</b> — sign in with Google only if you want it</li>
+      <li><b>Install as an app</b> — the browser version works offline too</li>
+    </ul>
+  </section>
+
+  <section class="section">
+    <div class="callout">
+      <div class="callout-title">YOUR DATA STAYS YOURS</div>
+      <p>
+        Kairo works fully offline with no account. Everything lives on your own
+        device by default. Google sign-in is opt-in and only used for backup —
+        and if you ever want out, one button deletes your account and every row
+        that belongs to it, for good.
+      </p>
+    </div>
+  </section>
+
+  <footer>
+    <p>Kairo v1.0.0</p>
+    <p><a href="https://github.com/YOUR-GITHUB-USERNAME/kairo-app" target="_blank" rel="noopener">GitHub</a></p>
+  </footer>
+
+</div>
+</body>
+</html>
