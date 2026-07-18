@@ -1518,6 +1518,18 @@ body.minimal-mode .section-sub{font-size:13px;line-height:1.6}
     </div>
   </div>
 
+  <div class="card g1" id="background-startup-card" style="display:none">
+    <div class="card-label">BACKGROUND &amp; STARTUP</div>
+    <div class="sfx-setting">
+      <div><div style="font-size:12px;font-weight:600">Keep running in the tray</div><div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.5">When you close the window, Kairo stays in the system tray so reminders still reach you. Quit fully from the tray icon.</div></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted);cursor:pointer"><input type="checkbox" id="set-close-to-tray" onchange="setBackgroundPrefs('tray')" /> ON</label>
+    </div>
+    <div class="sfx-setting" style="margin-top:12px">
+      <div><div style="font-size:12px;font-weight:600">Launch at startup</div><div style="font-size:10px;color:var(--muted);margin-top:4px;line-height:1.5">Start Kairo minimized in the tray when you log in to Windows.</div></div>
+      <label style="display:flex;align-items:center;gap:8px;font-size:10px;color:var(--muted);cursor:pointer"><input type="checkbox" id="set-launch-at-login" onchange="setBackgroundPrefs('startup')" /> ON</label>
+    </div>
+  </div>
+
   <div class="card g1">
     <div class="card-label">PROFILE</div>
     <div style="display:flex;gap:16px;align-items:flex-start;margin-bottom:14px;flex-wrap:wrap">

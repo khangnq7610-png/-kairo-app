@@ -4363,6 +4363,7 @@ function buyPotion(id) {
 function renderSettings() {
   renderAccountSettings();
   renderMigrationSnapshots();
+  refreshBackgroundPrefsUI();
   const nameInput = document.getElementById('set-name');
   if (nameInput && document.activeElement !== nameInput && nameInput.dataset.dirty !== 'true') {
     nameInput.value = S.name;
@@ -4636,6 +4637,55 @@ if (window.electron?.onCloudSyncStatus) {
     if (cloudSyncState.status === 'error' && window.electron?.retryCloudSync) window.electron.retryCloudSync();
   });
   void pullCloudSyncStatus();
+}
+
+// ─── BACKGROUND & STARTUP PREFS (renderer side) ──────────────────────────────
+let backgroundPrefsSaving = false;
+
+async function setBackgroundPrefs(source = '') {
+  const closeToTray = document.getElementById('set-close-to-tray');
+  const launchAtLogin = document.getElementById('set-launch-at-login');
+  if (!closeToTray || !launchAtLogin || !window.electron?.setBackgroundPrefs || backgroundPrefsSaving) return;
+  if (source === 'startup' && launchAtLogin.checked) closeToTray.checked = true;
+  if (source === 'tray' && !closeToTray.checked) launchAtLogin.checked = false;
+  backgroundPrefsSaving = true;
+  closeToTray.disabled = true;
+  launchAtLogin.disabled = true;
+  try {
+    const result = await window.electron.setBackgroundPrefs({
+      closeToTray: closeToTray.checked,
+      launchAtLogin: launchAtLogin.checked,
+    });
+    if (typeof result?.closeToTray === 'boolean') closeToTray.checked = result.closeToTray;
+    if (typeof result?.launchAtLogin === 'boolean') launchAtLogin.checked = result.launchAtLogin;
+    if (result?.success) {
+      toast('Background settings saved', 'xp');
+    } else {
+      toast(result?.error || 'Could not save background settings', 'ach');
+      await refreshBackgroundPrefsUI();
+    }
+  } catch (error) {
+    toast(error?.message || 'Could not save background settings', 'ach');
+    await refreshBackgroundPrefsUI();
+  } finally {
+    backgroundPrefsSaving = false;
+    closeToTray.disabled = false;
+    launchAtLogin.disabled = false;
+  }
+}
+
+async function refreshBackgroundPrefsUI() {
+  const card = document.getElementById('background-startup-card');
+  if (!card) return;
+  if (!window.electron?.getBackgroundPrefs) { card.style.display = 'none'; return; }
+  card.style.display = 'block';
+  let prefs = null;
+  try { prefs = await window.electron.getBackgroundPrefs(); } catch {}
+  if (!prefs?.success) return;
+  const closeToTray = document.getElementById('set-close-to-tray');
+  const launchAtLogin = document.getElementById('set-launch-at-login');
+  if (closeToTray) closeToTray.checked = prefs.closeToTray === true;
+  if (launchAtLogin) launchAtLogin.checked = prefs.launchAtLogin === true;
 }
 
 function setCharacterPresentation(presentation) {

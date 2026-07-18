@@ -18,6 +18,8 @@ contextBridge.exposeInMainWorld('electron', {
     ipcRenderer.on('cloud-sync-status', listener);
     return () => ipcRenderer.removeListener('cloud-sync-status', listener);
   },
+  getBackgroundPrefs: () => ipcRenderer.invoke('get-background-prefs'),
+  setBackgroundPrefs: (prefs) => ipcRenderer.invoke('set-background-prefs', prefs),
   listMigrationSnapshots: () => ipcRenderer.invoke('migration-snapshot-list'),
   loadMigrationSnapshot: (id) => ipcRenderer.invoke('migration-snapshot-load', id),
   onAuthChanged: (callback) => {

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, shell, safeStorage, Notification } = require('electron')
+const { app, BrowserWindow, ipcMain, Menu, Tray, nativeImage, shell, safeStorage, Notification } = require('electron')
 const { createClient } = require('@supabase/supabase-js')
 const WebSocket = require('ws')
 const path = require('path')
@@ -6,14 +6,21 @@ const fs = require('fs')
 const crypto = require('crypto')
 
 let mainWindow
+let tray = null
 let dataDir
 let supabase = null
 let currentSession = null
 let cloudSaveTimer = null
 let cloudWritesBlocked = false
+let isQuitting = false
+let pendingShowRequested = false
 const activeNotifications = new Set()
 const AUTH_SCHEME = 'kairo'
 const APP_USER_MODEL_ID = 'com.kairo.app'
+const startHiddenRequested = process.argv.includes('--hidden')
+// Background prefs are read from disk before the renderer loads, because the
+// close/tray behaviour must be known the moment the window is created.
+const backgroundPrefs = { closeToTray: false, launchAtLogin: false }
 
 if (process.platform === 'win32') app.setAppUserModelId(APP_USER_MODEL_ID)
 
@@ -342,11 +349,140 @@ async function handleAuthCallback(rawUrl) {
   }
 }
 
-function createWindow() {
+// ─── BACKGROUND / TRAY PREFS ─────────────────────────────────────────────────
+function backgroundPrefsPath() {
+  return path.join(dataDir, 'window-prefs.json')
+}
+
+function loadBackgroundPrefs() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(backgroundPrefsPath(), 'utf8'))
+    backgroundPrefs.closeToTray = saved.closeToTray === true
+    backgroundPrefs.launchAtLogin = saved.launchAtLogin === true
+    if (backgroundPrefs.launchAtLogin) backgroundPrefs.closeToTray = true
+  } catch {}
+}
+
+function loginItemOptions() {
+  if (process.defaultApp) {
+    return { path: process.execPath, args: [path.resolve(process.argv[1]), '--hidden'] }
+  }
+  return { path: process.env.PORTABLE_EXECUTABLE_FILE || process.execPath, args: ['--hidden'] }
+}
+
+function applyLoginItem() {
+  const target = loginItemOptions()
+  app.setLoginItemSettings({ openAtLogin: backgroundPrefs.launchAtLogin, ...target })
+  return app.getLoginItemSettings(target)
+}
+
+function reconcileLoginItemFromSystem() {
+  try {
+    const loginState = app.getLoginItemSettings(loginItemOptions())
+    const actualLaunchAtLogin = loginState.openAtLogin === true
+    if (backgroundPrefs.launchAtLogin === actualLaunchAtLogin) return
+    backgroundPrefs.launchAtLogin = actualLaunchAtLogin
+    if (actualLaunchAtLogin) backgroundPrefs.closeToTray = true
+    writeBackgroundPrefs()
+  } catch (error) {
+    console.error('Could not read launch-at-login preference:', error)
+  }
+}
+
+function writeBackgroundPrefs() {
+  const target = backgroundPrefsPath()
+  const temp = `${target}.tmp`
+  fs.writeFileSync(temp, JSON.stringify(backgroundPrefs), 'utf8')
+  if (fs.existsSync(target)) fs.unlinkSync(target)
+  fs.renameSync(temp, target)
+}
+
+function updateTrayMenu() {
+  if (!tray) return
+  tray.setContextMenu(Menu.buildFromTemplate([
+    { label: 'Open Kairo', click: showMainWindow },
+    { type: 'separator' },
+    { label: 'Quit Kairo', click: () => { isQuitting = true; app.quit() } },
+  ]))
+}
+
+function ensureTray() {
+  if (tray && !tray.isDestroyed()) return true
+  try {
+    const source = nativeImage.createFromPath(path.join(__dirname, 'public', 'icon.png'))
+    if (source.isEmpty()) throw new Error('Tray icon could not be loaded')
+    const image = process.platform === 'win32' ? source.resize({ width: 16, height: 16 }) : source
+    tray = new Tray(image)
+    tray.setToolTip('Kairo')
+    tray.on('double-click', showMainWindow)
+    updateTrayMenu()
+    return true
+  } catch (error) {
+    tray = null
+    console.error('Tray unavailable:', error)
+    return false
+  }
+}
+
+function destroyTray() {
+  if (!tray) return
+  try { tray.destroy() } catch {}
+  tray = null
+}
+
+function syncTrayState() {
+  if (backgroundPrefs.closeToTray || backgroundPrefs.launchAtLogin) return ensureTray()
+  destroyTray()
+  return false
+}
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow({ show: true })
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+ipcMain.handle('get-background-prefs', async (event) => {
+  if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
+  return { success: true, ...backgroundPrefs }
+})
+
+ipcMain.handle('set-background-prefs', async (event, prefs) => {
+  const previous = { ...backgroundPrefs }
+  try {
+    if (!isTrustedSender(event)) throw new Error('Untrusted sender')
+    const nextLaunchAtLogin = prefs?.launchAtLogin === true
+    backgroundPrefs.closeToTray = prefs?.closeToTray === true || nextLaunchAtLogin
+    backgroundPrefs.launchAtLogin = nextLaunchAtLogin
+    const loginState = applyLoginItem()
+    if (backgroundPrefs.launchAtLogin && !loginState.openAtLogin) {
+      throw new Error('Windows did not confirm launch at startup')
+    }
+    const trayAvailable = syncTrayState()
+    if (backgroundPrefs.closeToTray && !trayAvailable) {
+      throw new Error('System tray is unavailable, so background mode was not enabled')
+    }
+    writeBackgroundPrefs()
+    return { success: true, ...backgroundPrefs }
+  } catch (error) {
+    Object.assign(backgroundPrefs, previous)
+    try { applyLoginItem() } catch {}
+    try { syncTrayState() } catch {}
+    try { writeBackgroundPrefs() } catch {}
+    return { success: false, ...backgroundPrefs, error: error.message }
+  }
+})
+
+function createWindow({ show = true } = {}) {
   mainWindow = new BrowserWindow({
     width: 1400,
     height: 900,
     autoHideMenuBar: true,
+    show,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -366,6 +502,13 @@ function createWindow() {
   mainWindow.webContents.session.setPermissionRequestHandler((_webContents, _permission, callback) => callback(false))
   mainWindow.webContents.on('did-finish-load', () => {
     if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud-sync-status', { ...cloudSync })
+  })
+  // Closing to tray keeps the renderer (and its reminder loop) alive.
+  mainWindow.on('close', (event) => {
+    if (!isQuitting && backgroundPrefs.closeToTray && ensureTray()) {
+      event.preventDefault()
+      mainWindow.hide()
+    }
   })
   mainWindow.on('closed', () => { mainWindow = null })
 }
@@ -609,10 +752,10 @@ if (process.defaultApp) {
 app.on('second-instance', (_event, commandLine) => {
   const deepLink = commandLine.find(value => value.startsWith(`${AUTH_SCHEME}://`))
   if (deepLink) handleAuthCallback(deepLink)
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore()
-    mainWindow.show()
-    mainWindow.focus()
+  pendingShowRequested = true
+  if (app.isReady() && dataDir) {
+    showMainWindow()
+    pendingShowRequested = false
   }
 })
 
@@ -626,6 +769,9 @@ app.whenReady().then(async () => {
   dataDir = path.join(app.getPath('userData'), 'kairo-data')
   if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true })
 
+  loadBackgroundPrefs()
+  reconcileLoginItemFromSystem()
+
   try {
     await initAuth()
   } catch (error) {
@@ -633,14 +779,24 @@ app.whenReady().then(async () => {
     supabase = null
     currentSession = null
   }
-  createWindow()
+  const canStartHidden = startHiddenRequested && backgroundPrefs.launchAtLogin && ensureTray()
+  createWindow({ show: pendingShowRequested || !canStartHidden })
+  pendingShowRequested = false
+  syncTrayState()
   const startupLink = process.argv.find(value => value.startsWith(`${AUTH_SCHEME}://`))
   if (startupLink) setTimeout(() => handleAuthCallback(startupLink), 500)
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) createWindow({ show: true })
+    else showMainWindow()
   })
 })
 
+app.on('before-quit', () => { isQuitting = true })
+
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit()
+  // A renderer crash or an unexpected close must not silently kill reminders
+  // while background mode is enabled. The tray can recreate the window.
+  if (process.platform === 'darwin') return
+  if (backgroundPrefs.closeToTray && ensureTray()) return
+  app.quit()
 })
