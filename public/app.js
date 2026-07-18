@@ -2,9 +2,15 @@ const LEGACY_KEY = 'kairo_v1';
 const PENDING_KEY = 'kairo_pending_v2';
 const ONBOARDING_DRAFT_KEY = 'kairo_onboarding_draft_v2';
 const MIGRATION_SNAPSHOT_PREFIX = 'kairo_migration_snapshot_v1:';
+const ACTIVE_ACCOUNT_KEY = 'kairo_active_account_v1';
 let activeStorageKey = PENDING_KEY;
 let currentAuthUser = null;
 let authConfigured = false;
+let handledAuthUserId = '';
+let explicitSignOutInProgress = false;
+let authTransitionGeneration = 0;
+let activeAuthTransitionPromise = null;
+let activeAuthTransitionUserId = '';
 // True from the moment an account session exists until the migration choice is
 // committed. During that window S still holds the guest profile while the main
 // process already reports the account user, so outbound writes must be frozen.
@@ -530,7 +536,7 @@ function save() {
     // Never push while a migration choice is pending: the main process would
     // route the guest profile into the account's disk file and cloud row.
     if (!migrationInProgress && window.electron && window.electron.saveData) {
-      window.electron.saveData(S).catch(() => {});
+      window.electron.saveData(S, currentAuthUser?.id || null).catch(() => {});
     }
   } catch (err) {
     console.error('Save failed:', err);
@@ -538,11 +544,11 @@ function save() {
   }
 }
 
-async function loadFromDisk() {
+async function loadFromDisk(expectedUserId = null) {
   const localState = load();
   if (window.electron && window.electron.loadData) {
     try {
-      const r = await window.electron.loadData();
+      const r = await window.electron.loadData(expectedUserId);
       if (r && r.success && r.data) {
         const diskTime = Date.parse(r.data.updatedAt || '') || 0;
         const localTime = Date.parse(localState && localState.updatedAt || '') || 0;
@@ -1790,9 +1796,12 @@ function setAuthMessage(message, isError = false) {
 
 function continueAsGuest() {
   currentAuthUser = null;
+  handledAuthUserId = '';
   tutorialAutoStartUser = '';
   returningLogin = false;
   setActiveStorageUser(null);
+  localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+  localStorage.removeItem('kairo_has_account');
   if (!S?.setupDone) prepareSetupState();
   S.setupDone = true;
   save();
@@ -1812,7 +1821,7 @@ async function beginGoogleSignIn() {
     else toast(message, isError ? 'ach' : 'xp');
   };
   if (!window.electron?.signInWithGoogle) {
-    report('Google Backup & Sync is available in the desktop app only.', true);
+    report('Google Backup & Sync is not available in this build.', true);
     return;
   }
   if (!authConfigured) {
@@ -1895,20 +1904,38 @@ function localRecoverySnapshots() {
   return snapshots;
 }
 
-async function listRecoverySnapshots() {
+function activeSnapshotOwner() {
+  return currentAuthUser?.id || 'guest';
+}
+
+function snapshotOwner(snapshot) {
+  return String(snapshot?.userId || 'guest');
+}
+
+function profileOperationMatches(expectedUserId, expectedStorageKey, expectedGeneration) {
+  return !migrationInProgress
+    && !accountDeletionInProgress
+    && (currentAuthUser?.id || null) === expectedUserId
+    && activeStorageKey === expectedStorageKey
+    && authTransitionGeneration === expectedGeneration;
+}
+
+async function listRecoverySnapshots(expectedOwner = activeSnapshotOwner()) {
   let snapshots = localRecoverySnapshots();
   if (window.electron?.listMigrationSnapshots) {
     try {
-      const result = await window.electron.listMigrationSnapshots();
+      const result = await window.electron.listMigrationSnapshots(expectedOwner);
       if (result?.success) snapshots = [...result.snapshots.map(snapshot => ({ ...snapshot, storage: 'disk' })), ...snapshots];
     } catch {}
   }
-  return snapshots.sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
+  return snapshots
+    .filter(snapshot => snapshotOwner(snapshot) === expectedOwner)
+    .sort((a, b) => Date.parse(b.createdAt || '') - Date.parse(a.createdAt || ''));
 }
 
-async function loadRecoverySnapshot(id, storage) {
+async function loadRecoverySnapshot(id, storage, expectedOwner) {
   if (storage === 'disk' && window.electron?.loadMigrationSnapshot) {
-    const result = await window.electron.loadMigrationSnapshot(id);
+    const result = await window.electron.loadMigrationSnapshot(id, expectedOwner);
     if (!result?.success) throw new Error(result?.error || 'Could not load snapshot');
     return result.snapshot;
   }
@@ -1922,6 +1949,8 @@ function recoveryLabel(label) {
     'device-before-account-migration': 'Device before account choice',
     'cloud-before-account-migration': 'Cloud before account choice',
     'account-local-before-guest-import': 'Account local before guest import',
+    'account-local-before-resume-choice': 'Device account data before cloud reconciliation',
+    'cloud-before-resume-choice': 'Cloud account data before device reconciliation',
     'current-before-snapshot-restore': 'Current data before restore',
   };
   return labels[label] || String(label || 'Recovery snapshot').replace(/-/g, ' ');
@@ -1930,7 +1959,9 @@ function recoveryLabel(label) {
 async function renderMigrationSnapshots() {
   const container = document.getElementById('migration-snapshots');
   if (!container) return;
-  const snapshots = (await listRecoverySnapshots()).slice(0, 8);
+  const expectedOwner = activeSnapshotOwner();
+  const snapshots = (await listRecoverySnapshots(expectedOwner)).slice(0, 8);
+  if (activeSnapshotOwner() !== expectedOwner) return;
   if (!snapshots.length) {
     container.innerHTML = '';
     return;
@@ -1943,23 +1974,35 @@ async function renderMigrationSnapshots() {
 }
 
 async function restoreMigrationSnapshot(id, storage) {
+  if (migrationInProgress || accountDeletionInProgress) {
+    toast('Finish the current account operation before restoring a snapshot.', 'ach');
+    return;
+  }
   if (!confirm('Restore this snapshot to the active profile? Current data will be backed up first.')) return;
+  const expectedUserId = currentAuthUser?.id || null;
+  const expectedOwner = expectedUserId || 'guest';
+  const expectedStorageKey = activeStorageKey;
+  const expectedGeneration = authTransitionGeneration;
   const previous = cloneState(S);
   try {
-    const snapshot = await loadRecoverySnapshot(id, storage);
-    await createRecoverySnapshot('current-before-snapshot-restore', previous, currentAuthUser?.id || 'guest');
+    const snapshot = await loadRecoverySnapshot(id, storage, expectedOwner);
+    if (!profileOperationMatches(expectedUserId, expectedStorageKey, expectedGeneration)) throw authTransitionStaleError();
+    if (snapshotOwner(snapshot) !== expectedOwner) throw new Error('This snapshot belongs to another profile');
+    await createRecoverySnapshot('current-before-snapshot-restore', previous, expectedOwner);
+    if (!profileOperationMatches(expectedUserId, expectedStorageKey, expectedGeneration)) throw authTransitionStaleError();
     S = cloneState(snapshot.state);
     normalizeStateInPlace();
     save();
-    if (currentAuthUser && window.electron?.cloudSave) {
-      const result = await window.electron.cloudSave(S);
+    if (expectedUserId && window.electron?.cloudSave) {
+      const result = await window.electron.cloudSave(S, expectedUserId);
+      if (!profileOperationMatches(expectedUserId, expectedStorageKey, expectedGeneration)) throw authTransitionStaleError();
       if (!result?.success) toast('Restored locally, but cloud backup failed. The recovery snapshot remains available.', 'ach');
     }
     renderAll();
     toast('Recovery snapshot restored', 'lvl');
   } catch (error) {
-    S = previous;
-    toast('Could not restore snapshot: ' + error.message, 'ach');
+    if (profileOperationMatches(expectedUserId, expectedStorageKey, expectedGeneration)) S = previous;
+    if (error?.code !== 'AUTH_TRANSITION_STALE') toast('Could not restore snapshot: ' + error.message, 'ach');
   }
 }
 
@@ -1968,60 +2011,183 @@ async function readAccountLocalState(userId) {
   let diskState = null;
   if (window.electron?.loadData) {
     try {
-      const result = await window.electron.loadData();
+      const result = await window.electron.loadData(userId);
       if (result?.success && result.data) diskState = result.data;
     } catch {}
   }
   return { state: diskState || browserState, diskState, browserState };
 }
 
-async function completeAuthenticatedSession(user) {
-  if (!user?.id) return;
+function authTransitionStaleError() {
+  const error = new Error('Authentication changed during data setup');
+  error.code = 'AUTH_TRANSITION_STALE';
+  return error;
+}
+
+function assertAuthTransition(generation, expectedUserId) {
+  if (generation !== authTransitionGeneration || currentAuthUser?.id !== expectedUserId) {
+    throw authTransitionStaleError();
+  }
+}
+
+// Cleanup flows (sign out, delete account, reset) span several awaits. Capture
+// the auth identity up front, then refuse to run any destructive step if a
+// different account signed in while we were waiting — otherwise account B's
+// markers, storage key, or UI get wiped by account A's cleanup.
+function captureAuthContext() {
+  return {
+    userId: currentAuthUser?.id || null,
+    storageKey: activeStorageKey,
+    generation: authTransitionGeneration,
+  };
+}
+
+function authContextChanged(context) {
+  return authTransitionGeneration !== context.generation
+    || (currentAuthUser?.id || null) !== context.userId
+    || activeStorageKey !== context.storageKey;
+}
+
+function stateSignatureIgnoringUpdatedAt(state) {
+  const comparable = cloneState(state) || {};
+  delete comparable.updatedAt;
+  return JSON.stringify(comparable);
+}
+
+function restoreGuestAfterAuthTransition(guestState, expectedUserId) {
+  if (currentAuthUser?.id === expectedUserId) currentAuthUser = null;
+  if (handledAuthUserId === expectedUserId) handledAuthUserId = '';
+  setActiveStorageUser(null);
+  localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+  localStorage.removeItem('kairo_has_account');
+  S = guestState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
+  normalizeStateInPlace();
+  if (S.setupDone) {
+    document.getElementById('setup').style.display = 'none';
+    setSetupBackgroundInert(false);
+    initApp();
+  }
+}
+
+async function enqueueAuthenticatedTransition(user, runner) {
+  const expectedUserId = user?.id;
+  if (!expectedUserId) return { activated: false };
+  if (activeAuthTransitionPromise && activeAuthTransitionUserId === expectedUserId) {
+    return activeAuthTransitionPromise;
+  }
+
+  const previousTransition = activeAuthTransitionPromise;
+  const generation = ++authTransitionGeneration;
+  if (previousTransition && migrationChoiceResolver) resolveMigrationChoice('cancel');
+  migrationInProgress = true;
+
+  let transitionResult = { activated: false, persistAfter: false };
+  const transition = (async () => {
+    if (previousTransition) {
+      try { await previousTransition; } catch {}
+    }
+    if (generation !== authTransitionGeneration) return transitionResult;
+
+    if (window.electron?.authStatus) {
+      let status = null;
+      try { status = await window.electron.authStatus(); } catch {}
+      if (generation !== authTransitionGeneration) return transitionResult;
+      if (status?.user?.id !== expectedUserId) {
+        // The bridge has already moved again. Its matching auth event owns the
+        // next transition; this stale request must not mutate the active view.
+        return transitionResult;
+      }
+    }
+
+    transitionResult = await runner(user, generation);
+    return transitionResult;
+  })();
+
+  activeAuthTransitionPromise = transition;
+  activeAuthTransitionUserId = expectedUserId;
+  try {
+    return await transition;
+  } finally {
+    if (activeAuthTransitionPromise === transition) {
+      activeAuthTransitionPromise = null;
+      activeAuthTransitionUserId = '';
+      migrationInProgress = false;
+      if (transitionResult.activated && transitionResult.persistAfter
+          && handledAuthUserId === expectedUserId && currentAuthUser?.id === expectedUserId) {
+        save();
+      }
+    }
+  }
+}
+
+async function runAuthenticatedMigration(user, generation) {
+  const expectedUserId = user.id;
   if (tutorialIsOpen) hideTutorialOverlay();
   tutorialAutoStartUser = '';
   const guestState = activeStorageKey === PENDING_KEY && S?.setupDone
     ? cloneState(S)
     : cloneState(loadStateFromStorageKey(PENDING_KEY));
   currentAuthUser = user;
-  migrationInProgress = true;
   try {
-    const accountLocal = await readAccountLocalState(user.id);
+    const accountLocal = await readAccountLocalState(expectedUserId);
+    assertAuthTransition(generation, expectedUserId);
     let cloudState = null;
     if (window.electron?.cloudLoad) {
-      const cloudResult = await window.electron.cloudLoad();
-      if (!cloudResult?.success) throw new Error('Could not safely read cloud data: ' + (cloudResult?.error || 'Unknown error'));
-      cloudState = cloudResult.data ? cloneState(cloudResult.data) : null;
+      const cloudResult = await window.electron.cloudLoad(expectedUserId);
+      assertAuthTransition(generation, expectedUserId);
+      if (cloudResult?.success) {
+        cloudState = cloudResult.data ? cloneState(cloudResult.data) : null;
+      } else {
+        throw new Error('Could not safely read cloud data: ' + (cloudResult?.error || 'Unknown error'));
+      }
+    } else {
+      throw new Error('Cloud backup is unavailable for this account');
     }
     const deviceState = guestState || cloneState(accountLocal.state);
     let choice = cloudState && deviceState ? '' : (cloudState ? 'cloud' : 'device');
 
-    if (deviceState) await createRecoverySnapshot('device-before-account-migration', deviceState, guestState ? 'guest' : user.id);
-    if (cloudState) await createRecoverySnapshot('cloud-before-account-migration', cloudState, user.id);
+    if (deviceState) {
+      await createRecoverySnapshot('device-before-account-migration', deviceState, guestState ? 'guest' : expectedUserId);
+      assertAuthTransition(generation, expectedUserId);
+    }
+    if (cloudState) {
+      await createRecoverySnapshot('cloud-before-account-migration', cloudState, expectedUserId);
+      assertAuthTransition(generation, expectedUserId);
+    }
     if (accountLocal.state && guestState) {
-      await createRecoverySnapshot('account-local-before-guest-import', accountLocal.state, user.id);
+      await createRecoverySnapshot('account-local-before-guest-import', accountLocal.state, expectedUserId);
+      assertAuthTransition(generation, expectedUserId);
     }
 
     if (!choice) choice = await requestMigrationChoice(deviceState, cloudState);
+    assertAuthTransition(generation, expectedUserId);
     if (choice === 'cancel') throw new Error('You cancelled the data choice');
     const selectedState = choice === 'cloud'
       ? cloudState
       : (deviceState || defaultState(user.name || 'Player'));
 
-    setActiveStorageUser(user.id);
+    assertAuthTransition(generation, expectedUserId);
+    setActiveStorageUser(expectedUserId);
     S = cloneState(selectedState);
     S.setupDone = true;
     if (!S.name || S.name === 'Player') S.name = sanitizeText(user.name, 48) || 'Player';
     normalizeStateInPlace();
-    // The chosen state now belongs to the account, so writes are safe again.
-    migrationInProgress = false;
+    // migrationInProgress keeps this save browser-local until the transition
+    // has committed and the expected account is still current.
     save();
 
     let cloudSaveWarning = '';
     if (choice === 'device' && window.electron?.cloudSave) {
-      const cloudSaveResult = await window.electron.cloudSave(S);
+      const cloudSaveResult = await window.electron.cloudSave(S, expectedUserId);
+      assertAuthTransition(generation, expectedUserId);
       if (!cloudSaveResult?.success) cloudSaveWarning = cloudSaveResult?.error || 'Unknown cloud error';
     }
+    assertAuthTransition(generation, expectedUserId);
     localStorage.setItem('kairo_has_account', '1');
+    localStorage.setItem(ACTIVE_ACCOUNT_KEY, expectedUserId);
+    handledAuthUserId = expectedUserId;
+    try { await window.electron?.completeAuthMigration?.(); } catch {}
+    assertAuthTransition(generation, expectedUserId);
     localStorage.removeItem(ONBOARDING_DRAFT_KEY);
     localStorage.removeItem('kairo_onboarding_draft_v1');
     returningLogin = false;
@@ -2033,34 +2199,111 @@ async function completeAuthenticatedSession(user) {
     } else {
       toast(`Welcome${user.name ? `, ${user.name.split(' ')[0]}` : ''}. Backup & Sync is active.`, 'lvl');
     }
+    return { activated: true, persistAfter: true };
   } catch (error) {
-    try { await window.electron?.signOut?.(); } catch {}
-    currentAuthUser = null;
-    setActiveStorageUser(null);
-    // Sign-out cleared the account session, so the guest profile can persist again.
-    migrationInProgress = false;
-    S = guestState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
-    normalizeStateInPlace();
-    if (S.setupDone) {
-      document.getElementById('setup').style.display = 'none';
-      setSetupBackgroundInert(false);
-      initApp();
+    let stale = error?.code === 'AUTH_TRANSITION_STALE' || generation !== authTransitionGeneration;
+    if (!stale) {
+      explicitSignOutInProgress = true;
+      try {
+        const signOutResult = await window.electron?.signOut?.(expectedUserId);
+        if (signOutResult?.stale) stale = true;
+      } catch (signOutError) {
+        if (signOutError?.code === 'AUTH_TRANSITION_STALE') {
+          stale = true;
+        } else {
+          console.warn('Could not finish cancelled account sign-in:', signOutError);
+        }
+      } finally {
+        explicitSignOutInProgress = false;
+      }
     }
-    toast('Backup & Sync was cancelled safely: ' + error.message, 'ach');
-  } finally {
-    migrationInProgress = false;
+    restoreGuestAfterAuthTransition(guestState, expectedUserId);
+    if (!stale) toast('Backup & Sync was cancelled safely: ' + error.message, 'ach');
+    return { activated: false, persistAfter: false };
   }
+}
+
+async function completeAuthenticatedSession(user) {
+  if (!user?.id) return { activated: false };
+  if (handledAuthUserId === user.id && currentAuthUser?.id === user.id) return { activated: true };
+  return enqueueAuthenticatedTransition(user, runAuthenticatedMigration);
+}
+
+async function resumeAuthenticatedSession(user, accountBrowserState) {
+  const expectedUserId = user.id;
+  return enqueueAuthenticatedTransition(user, async (_user, generation) => {
+    const guestState = cloneState(loadStateFromStorageKey(PENDING_KEY));
+    currentAuthUser = user;
+    try {
+      const accountLocal = await readAccountLocalState(expectedUserId);
+      assertAuthTransition(generation, expectedUserId);
+      const localState = accountLocal.state || accountBrowserState;
+      if (!localState) throw new Error('Account data is missing on this device');
+
+      let cloudState = null;
+      if (window.electron?.cloudLoad) {
+        const cloudResult = await window.electron.cloudLoad(expectedUserId);
+        assertAuthTransition(generation, expectedUserId);
+        if (!cloudResult?.success) {
+          throw new Error('Could not safely read cloud data: ' + (cloudResult?.error || 'Unknown error'));
+        }
+        cloudState = cloudResult.data ? cloneState(cloudResult.data) : null;
+      } else {
+        throw new Error('Cloud backup is unavailable for this account');
+      }
+
+      const localTime = Date.parse(localState.updatedAt || '') || 0;
+      const cloudTime = Date.parse(cloudState?.updatedAt || '') || 0;
+      const selectedState = cloudTime >= localTime && cloudState ? cloudState : localState;
+      if (cloudState && stateSignatureIgnoringUpdatedAt(localState) !== stateSignatureIgnoringUpdatedAt(cloudState)) {
+        await createRecoverySnapshot('account-local-before-resume-choice', localState, expectedUserId);
+        assertAuthTransition(generation, expectedUserId);
+        await createRecoverySnapshot('cloud-before-resume-choice', cloudState, expectedUserId);
+        assertAuthTransition(generation, expectedUserId);
+      }
+
+      assertAuthTransition(generation, expectedUserId);
+      setActiveStorageUser(expectedUserId);
+      S = cloneState(selectedState);
+      S.setupDone = true;
+      normalizeStateInPlace();
+      handledAuthUserId = expectedUserId;
+      localStorage.setItem(ACTIVE_ACCOUNT_KEY, expectedUserId);
+      localStorage.setItem('kairo_has_account', '1');
+      initApp();
+
+      return { activated: true, persistAfter: true };
+    } catch (error) {
+      let stale = error?.code === 'AUTH_TRANSITION_STALE' || generation !== authTransitionGeneration;
+      if (!stale) {
+        explicitSignOutInProgress = true;
+        try {
+          const signOutResult = await window.electron?.signOut?.(expectedUserId);
+          if (signOutResult?.stale) stale = true;
+        } catch (signOutError) {
+          if (signOutError?.code === 'AUTH_TRANSITION_STALE') stale = true;
+        } finally {
+          explicitSignOutInProgress = false;
+        }
+      }
+      restoreGuestAfterAuthTransition(guestState, expectedUserId);
+      if (!stale) toast('Cloud could not be verified, so Kairo stayed in the guest profile to protect your account data: ' + error.message, 'ach');
+      return { activated: false, persistAfter: false };
+    }
+  });
 }
 
 function restartOnboarding() {
   returningLogin = false;
   currentAuthUser = null;
+  handledAuthUserId = '';
   setActiveStorageUser(null);
   localStorage.removeItem(PENDING_KEY);
   localStorage.removeItem(LEGACY_KEY);
   localStorage.removeItem(ONBOARDING_DRAFT_KEY);
   localStorage.removeItem('kairo_onboarding_draft_v1');
   localStorage.removeItem('kairo_has_account');
+  localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
   setupStep = 0;
   selectedCls = 'Builder';
   setupFocus = 'career';
@@ -2566,33 +2809,55 @@ window.addEventListener('scroll', scheduleTutorialSpotlightRefresh, true);
 
 async function signOutAccount() {
   if (!confirm('Sign out of this Google account? You will return to the local guest profile on this device.')) return;
-  if (window.electron?.cloudSave) {
-    const syncResult = await window.electron.cloudSave(S);
-    if (!syncResult?.success) {
-      toast('Could not sync your latest changes. Sign out was paused.', 'ach');
-      return;
+  const expectedUserId = currentAuthUser?.id;
+  if (!expectedUserId) return;
+  const authContext = captureAuthContext();
+  explicitSignOutInProgress = true;
+  try {
+    if (window.electron?.cloudSave) {
+      const syncResult = await window.electron.cloudSave(S, expectedUserId);
+      if (authContextChanged(authContext)) {
+        toast('A different account signed in. Sign-out was cancelled.', 'ach');
+        return;
+      }
+      if (!syncResult?.success) {
+        toast('Could not sync your latest changes. Sign out was paused.', 'ach');
+        return;
+      }
     }
-  }
-  if (window.electron?.signOut) {
-    const result = await window.electron.signOut();
-    if (!result?.success) { toast(result?.error || 'Could not sign out', 'ach'); return; }
-  }
-  currentAuthUser = null;
-  tutorialAutoStartUser = '';
-  setActiveStorageUser(null);
-  const guestDiskState = await loadFromDisk();
-  S = guestDiskState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
-  normalizeStateInPlace();
-  returningLogin = false;
-  if (S.setupDone) {
-    document.getElementById('setup').style.display = 'none';
-    setSetupBackgroundInert(false);
-    initApp();
-    toast('Signed out. Your local guest profile is active.', 'xp');
-  } else {
-    setupStep = 0;
-    document.getElementById('setup').style.display = 'flex';
-    if (!restoreOnboardingDraft()) renderSetupStep();
+    if (window.electron?.signOut) {
+      const result = await window.electron.signOut(expectedUserId);
+      if (authContextChanged(authContext)) {
+        toast('A different account signed in. Sign-out was cancelled.', 'ach');
+        return;
+      }
+      if (!result?.success) { toast(result?.error || 'Could not sign out', 'ach'); return; }
+    }
+    currentAuthUser = null;
+    handledAuthUserId = '';
+    tutorialAutoStartUser = '';
+    setActiveStorageUser(null);
+    localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+    localStorage.removeItem('kairo_has_account');
+    // From here we own guest state; a late sign-in must win instead of us.
+    const cleanupGeneration = authTransitionGeneration;
+    const guestDiskState = await loadFromDisk(null);
+    if (authTransitionGeneration !== cleanupGeneration || currentAuthUser) return;
+    S = guestDiskState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
+    normalizeStateInPlace();
+    returningLogin = false;
+    if (S.setupDone) {
+      document.getElementById('setup').style.display = 'none';
+      setSetupBackgroundInert(false);
+      initApp();
+      toast('Signed out. Your local guest profile is active.', 'xp');
+    } else {
+      setupStep = 0;
+      document.getElementById('setup').style.display = 'flex';
+      if (!restoreOnboardingDraft()) renderSetupStep();
+    }
+  } finally {
+    explicitSignOutInProgress = false;
   }
 }
 
@@ -4524,7 +4789,7 @@ async function setReminderPrefs() {
   const time = document.getElementById('set-reminder-time');
   const streakGuard = document.getElementById('set-streak-guard');
   if (!enabled || !time || !streakGuard) return;
-  if (enabled.checked && !window.electron) {
+  if (enabled.checked && !window.electron?.notify) {
     if (!('Notification' in window)) {
       enabled.checked = false;
       toast('Notifications are not supported in this browser', 'ach');
@@ -4741,20 +5006,57 @@ async function confirmDeleteAccount() {
   if (!deletedUserId) return;
 
   let completed = false;
+  const authContext = captureAuthContext();
   accountDeletionInProgress = true;
   setDeleteAccountBusy(true);
   try {
-    const result = await window.electron.deleteAccount('DELETE');
+    const result = await window.electron.deleteAccount('DELETE', deletedUserId);
     if (!result?.success) throw new Error(result?.error || 'Could not delete account');
 
-    // The server deletion has committed. Remove only this account's browser
-    // artifacts, then switch to the independent guest profile.
+    // The server deletion has committed. Remove only that account's browser
+    // artifacts. A newer session (for example from another web tab) must not
+    // be cleared as part of the old account's cleanup.
     removeBrowserAccountArtifacts(deletedUserId);
+    let nextUser = null;
+    try {
+      const status = await window.electron.authStatus?.();
+      if (status?.user?.id && status.user.id !== deletedUserId) nextUser = status.user;
+    } catch {}
+
+    if (nextUser) {
+      currentAuthUser = nextUser;
+      accountDeletionInProgress = false;
+      closeDeleteAccountModal();
+      completed = true;
+      await completeAuthenticatedSession(nextUser);
+      toast('Previous Kairo account deleted. The newer signed-in account was kept active.', 'lvl');
+      if (result.warning) toast(result.warning, 'ach');
+      return;
+    }
+
+    // authStatus() reported nobody newer, but a sign-in could still have landed
+    // during that await. Only strip account markers if we are still account A.
+    if (authContextChanged(authContext)) {
+      accountDeletionInProgress = false;
+      closeDeleteAccountModal();
+      completed = true;
+      toast('Account deleted. A newer signed-in session was kept active.', 'lvl');
+      return;
+    }
     localStorage.removeItem('kairo_has_account');
+    localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
     currentAuthUser = null;
+    handledAuthUserId = '';
     tutorialAutoStartUser = '';
     setActiveStorageUser(null);
-    const guestState = await loadFromDisk();
+    const cleanupGeneration = authTransitionGeneration;
+    const guestState = await loadFromDisk(null);
+    if (authTransitionGeneration !== cleanupGeneration || currentAuthUser) {
+      accountDeletionInProgress = false;
+      closeDeleteAccountModal();
+      completed = true;
+      return;
+    }
     S = guestState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
     normalizeStateInPlace();
     returningLogin = false;
@@ -4930,15 +5232,46 @@ function importData(e) {
 async function resetAll() {
   if (!confirm('⚠ This will permanently delete ALL your data. Are you sure?')) return;
   if (!confirm('Last chance — really reset everything?')) return;
-  localStorage.removeItem(activeStorageKey);
-  if (!currentAuthUser) localStorage.removeItem(PENDING_KEY);
-  if (window.electron && window.electron.clearData) {
-    try { await window.electron.clearData(); } catch {}
+  const expectedUserId = currentAuthUser?.id || null;
+  // Capture the key now: after the awaits below, activeStorageKey may already
+  // point at a different account, and we must never wipe that account's data.
+  const authContext = captureAuthContext();
+  const capturedStorageKey = authContext.storageKey;
+  if (window.electron?.clearData) {
+    try {
+      const result = await window.electron.clearData(expectedUserId);
+      if (authContextChanged(authContext)) {
+        toast('A different account signed in. Reset was cancelled.', 'ach');
+        return;
+      }
+      if (!result?.success) {
+        toast(result?.error || 'Could not safely reset data', 'ach');
+        return;
+      }
+    } catch (error) {
+      toast(error?.message || 'Could not safely reset data', 'ach');
+      return;
+    }
   }
   if (window.electron?.signOut) {
-    try { await window.electron.signOut(); } catch {}
+    try {
+      const result = await window.electron.signOut(expectedUserId);
+      if (authContextChanged(authContext)) {
+        toast('A different account signed in. Reset was cancelled.', 'ach');
+        return;
+      }
+      if (!result?.success) {
+        toast(result?.error || 'Data was cleared, but sign-out could not finish', 'ach');
+        return;
+      }
+    } catch (error) {
+      toast(error?.message || 'Data was cleared, but sign-out could not finish', 'ach');
+      return;
+    }
   }
+  localStorage.removeItem(capturedStorageKey);
   localStorage.removeItem('kairo_has_account');
+  localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
   localStorage.removeItem(ONBOARDING_DRAFT_KEY);
   localStorage.removeItem(PENDING_KEY);
   localStorage.removeItem(LEGACY_KEY);
@@ -6765,33 +7098,86 @@ async function bootstrapApp() {
         setAuthMessage(payload?.error || 'Google sign-in failed.', true);
         return;
       }
+      if (payload.event === 'SIGNED_OUT' && !payload.user) {
+        if (explicitSignOutInProgress || accountDeletionInProgress) return;
+        if (migrationInProgress) {
+          authTransitionGeneration += 1;
+          if (migrationChoiceResolver) resolveMigrationChoice('cancel');
+          const pendingTransition = activeAuthTransitionPromise;
+          if (pendingTransition) {
+            try { await pendingTransition; } catch {}
+            await Promise.resolve();
+          }
+          if (activeAuthTransitionUserId) return;
+        }
+        if (!currentAuthUser && activeStorageKey === PENDING_KEY) return;
+        currentAuthUser = null;
+        handledAuthUserId = '';
+        tutorialAutoStartUser = '';
+        setActiveStorageUser(null);
+        localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
+        localStorage.removeItem('kairo_has_account');
+        const guestDiskState = await loadFromDisk();
+        S = guestDiskState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
+        normalizeStateInPlace();
+        returningLogin = false;
+        if (S.setupDone) {
+          document.getElementById('setup').style.display = 'none';
+          setSetupBackgroundInert(false);
+          initApp();
+        } else {
+          setupStep = 0;
+          document.getElementById('setup').style.display = 'flex';
+          if (!restoreOnboardingDraft()) renderSetupStep();
+        }
+        toast('Your cloud session ended. The local guest profile is active.', 'ach');
+        return;
+      }
       await completeAuthenticatedSession(payload.user);
     });
   }
 
+  // An auth event can land while we are awaiting the status call below. Record
+  // the transition generation first so a stale snapshot never overwrites a
+  // session that arrived (and was fully handled) in the meantime.
+  const bootstrapGeneration = authTransitionGeneration;
   let authStatus = { success: true, configured: false, user: null };
   if (window.electron?.authStatus) {
     try { authStatus = await window.electron.authStatus(); } catch {}
   }
   authConfigured = !!authStatus?.configured;
-  currentAuthUser = authStatus?.user || null;
+
+  if (authTransitionGeneration !== bootstrapGeneration) {
+    // An auth event took over. Let it settle; both its success path and its
+    // guest-fallback path boot the UI themselves.
+    if (activeAuthTransitionPromise) {
+      try { await activeAuthTransitionPromise; } catch {}
+    }
+    if (currentAuthUser?.id || initApp._started) return;
+    // Transition ended without an account and nothing booted yet: continue with
+    // the live (already reset) auth state rather than the stale snapshot.
+  } else {
+    currentAuthUser = authStatus?.user || null;
+  }
 
   if (currentAuthUser?.id) {
-    setActiveStorageUser(currentAuthUser.id);
-    const diskState = await loadFromDisk();
-    let cloudState = null;
-    if (window.electron?.cloudLoad) {
-      const cloudResult = await window.electron.cloudLoad();
-      if (cloudResult?.success && cloudResult.data) cloudState = cloudResult.data;
+    const accountBrowserState = loadStateFromStorageKey(userStorageKey(currentAuthUser.id));
+    const rememberedAccountId = localStorage.getItem(ACTIVE_ACCOUNT_KEY);
+    const legacyKnownAccount = localStorage.getItem('kairo_has_account') === '1' && !!accountBrowserState;
+    const accountSessionIsKnown = !!accountBrowserState
+      && (rememberedAccountId === currentAuthUser.id || legacyKnownAccount);
+    if (authStatus?.justSignedIn === true || !accountSessionIsKnown) {
+      setActiveStorageUser(null);
+      S = pendingState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
+      await completeAuthenticatedSession(currentAuthUser);
+      return;
     }
-    const diskTime = Date.parse(diskState?.updatedAt || '') || 0;
-    const cloudTime = Date.parse(cloudState?.updatedAt || '') || 0;
-    S = cloudTime >= diskTime && cloudState ? cloudState : (diskState || pendingState || defaultState(currentAuthUser.name || 'Player'));
-    S.setupDone = true;
-    initApp();
+    await resumeAuthenticatedSession(currentAuthUser, accountBrowserState);
     return;
   }
 
+  handledAuthUserId = '';
+  localStorage.removeItem(ACTIVE_ACCOUNT_KEY);
   setActiveStorageUser(null);
   const pendingDiskState = await loadFromDisk();
   S = pendingDiskState || load() || defaultState();

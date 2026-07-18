@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="description" content="Kairo helps you focus calmly or turn your progress into an adventure.">
 <meta name="theme-color" content="#08080e">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'none'; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' https://betyrataqlzrjuzzemrm.supabase.co wss://betyrataqlzrjuzzemrm.supabase.co; worker-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>Kairo — Focus or Adventure</title>
 <link rel="icon" href="data:,">
 <link rel="manifest" href="manifest.webmanifest">
@@ -1670,11 +1670,15 @@ body.minimal-mode .section-sub{font-size:13px;line-height:1.6}
 <div class="toast-container" id="toasts" role="status" aria-live="polite" aria-atomic="false"></div>
 <div class="lvlup-overlay" id="lvlup-overlay" aria-hidden="true"><div class="lvlup-text" id="lvlup-text">LEVEL 2</div></div>
 
+<!-- The vendored client keeps web auth self-contained and offline-ready. In
+     Electron, web-auth.js detects the native preload bridge and becomes a no-op. -->
+<script src="vendor/supabase.js"></script>
+<script src="web-auth.js"></script>
 <script src="app.js"></script>
 <script>
 // Register the service worker only on the web build — Electron loads from
 // file:// and needs no SW/offline shell.
-if ('serviceWorker' in navigator && !window.electron?.isElectron && /^https?:$/.test(location.protocol)) {
+if ('serviceWorker' in navigator && !window.electron?.isKairoDesktop && /^https?:$/.test(location.protocol)) {
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
   });

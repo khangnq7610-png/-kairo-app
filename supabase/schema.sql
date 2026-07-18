@@ -34,9 +34,11 @@ on public.user_states for delete
 to authenticated
 using ((select auth.uid()) = user_id);
 
--- Authenticated users may permanently delete only their own Kairo account.
--- The auth.users deletion cascades to public.user_states through the FK above.
-create or replace function public.delete_user()
+-- Authenticated users may permanently delete only the exact Kairo account that
+-- initiated the request. The explicit id also makes a tab/session switch fail
+-- closed instead of deleting whichever account became current later.
+drop function if exists public.delete_user();
+create or replace function public.delete_user(expected_user_id uuid)
 returns void
 language plpgsql
 security definer
@@ -50,8 +52,12 @@ begin
     raise exception 'Not authenticated' using errcode = '42501';
   end if;
 
+  if expected_user_id is null or caller_id <> expected_user_id then
+    raise exception 'Authenticated account changed before deletion' using errcode = '42501';
+  end if;
+
   delete from auth.users
-  where id = caller_id;
+  where id = expected_user_id;
 
   get diagnostics deleted_rows = row_count;
   if deleted_rows <> 1 then
@@ -60,5 +66,5 @@ begin
 end;
 $$;
 
-revoke all on function public.delete_user() from public, anon;
-grant execute on function public.delete_user() to authenticated;
+revoke all on function public.delete_user(uuid) from public, anon;
+grant execute on function public.delete_user(uuid) to authenticated;

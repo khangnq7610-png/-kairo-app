@@ -15,6 +15,7 @@ let cloudWritesBlocked = false
 let accountDeletionInProgress = false
 let isQuitting = false
 let pendingShowRequested = false
+let pendingAuthUrl = ''
 const activeNotifications = new Set()
 const AUTH_SCHEME = 'kairo'
 const APP_USER_MODEL_ID = 'com.kairo.app'
@@ -111,10 +112,18 @@ async function initAuth() {
       currentSession = { ...currentSession, user: verified.data.user }
     }
   }
-  supabase.auth.onAuthStateChange((_event, session) => {
+  supabase.auth.onAuthStateChange((event, session) => {
     const previousUserId = currentUserId()
     currentSession = session || null
-    if (previousUserId !== currentUserId()) clearCloudQueue()
+    const nextUserId = currentUserId()
+    if (previousUserId !== nextUserId) {
+      clearCloudQueue()
+      mainWindow?.webContents.send('auth-changed', {
+        success: true,
+        event: nextUserId ? event || 'SIGNED_IN' : 'SIGNED_OUT',
+        user: publicUser(currentSession?.user),
+      })
+    }
   })
 }
 
@@ -125,6 +134,11 @@ function userSaveName(userId) {
 
 function currentUserId() {
   return currentSession?.user?.id || null
+}
+
+function expectedUserMatches(expectedUserId) {
+  if (typeof expectedUserId === 'undefined') return true
+  return currentUserId() === (expectedUserId || null)
 }
 
 function savePaths(userId = currentUserId()) {
@@ -317,9 +331,9 @@ async function attemptCloudSave() {
   }
 }
 
-function scheduleCloudSave(data) {
+function scheduleCloudSave(data, expectedUserId = currentUserId()) {
   const userId = currentUserId()
-  if (!supabase || !userId || cloudWritesBlocked) return
+  if (!supabase || !userId || userId !== expectedUserId || cloudWritesBlocked) return
   const signature = cloudStateSignature(data)
   if (!latestCloudSave && signature === lastCloudSignature) return
   latestCloudSave = { userId, data, signature, revision: ++cloudSaveRevision }
@@ -518,24 +532,30 @@ function isTrustedSender(event) {
   return !!(mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents)
 }
 
-ipcMain.handle('save-data', async (event, data) => {
+ipcMain.handle('save-data', async (event, data, expectedUserId) => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
     if (cloudWritesBlocked) throw new Error('Saving is temporarily paused')
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid data')
-    writeStateToDisk(data)
-    scheduleCloudSave(data)
+    if (!expectedUserMatches(expectedUserId)) {
+      return { success: false, stale: true, error: 'Auth session changed before save' }
+    }
+    const userId = currentUserId()
+    writeStateToDisk(data, userId)
+    scheduleCloudSave(data, userId)
     return { success: true }
   } catch (e) {
     return { success: false, error: e.message }
   }
 })
 
-ipcMain.handle('load-data', async (event) => {
+ipcMain.handle('load-data', async (event, expectedUserId) => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
-    const paths = savePaths()
-    const legacyFiles = currentUserId() ? [] : [path.join(dataDir, 'kairo-save.json'), path.join(dataDir, 'kairo-save.json.bak')]
+    if (!expectedUserMatches(expectedUserId)) throw new Error('Auth session changed before local load')
+    const userId = currentUserId()
+    const paths = savePaths(userId)
+    const legacyFiles = userId ? [] : [path.join(dataDir, 'kairo-save.json'), path.join(dataDir, 'kairo-save.json.bak')]
     for (const file of [paths.target, paths.backup, ...legacyFiles]) {
       if (!fs.existsSync(file)) continue
       try {
@@ -558,19 +578,34 @@ ipcMain.handle('migration-snapshot-save', async (event, payload) => {
   }
 })
 
-ipcMain.handle('migration-snapshot-list', async (event) => {
+ipcMain.handle('migration-snapshot-list', async (event, expectedOwner) => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
-    return { success: true, snapshots: listMigrationSnapshots() }
+    const activeOwner = currentUserId() || 'guest'
+    if (!expectedOwner || expectedOwner !== activeOwner) {
+      return { success: false, stale: true, snapshots: [], error: 'Active profile changed before listing snapshots' }
+    }
+    return {
+      success: true,
+      snapshots: listMigrationSnapshots().filter(snapshot => String(snapshot.userId || 'guest') === expectedOwner),
+    }
   } catch (error) {
     return { success: false, snapshots: [], error: error.message }
   }
 })
 
-ipcMain.handle('migration-snapshot-load', async (event, id) => {
+ipcMain.handle('migration-snapshot-load', async (event, id, expectedOwner) => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
-    return { success: true, snapshot: loadMigrationSnapshot(id) }
+    const activeOwner = currentUserId() || 'guest'
+    if (!expectedOwner || expectedOwner !== activeOwner) {
+      return { success: false, stale: true, snapshot: null, error: 'Active profile changed before loading snapshot' }
+    }
+    const snapshot = loadMigrationSnapshot(id)
+    if (String(snapshot.userId || 'guest') !== expectedOwner) {
+      return { success: false, snapshot: null, error: 'Snapshot belongs to another profile' }
+    }
+    return { success: true, snapshot }
   } catch (error) {
     return { success: false, snapshot: null, error: error.message }
   }
@@ -594,18 +629,25 @@ ipcMain.handle('cloud-retry', async (event) => {
   }
 })
 
-ipcMain.handle('clear-data', async (event) => {
+ipcMain.handle('clear-data', async (event, expectedUserId) => {
   if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
+  const userId = currentUserId()
+  if (!expectedUserMatches(expectedUserId)) {
+    return { success: false, stale: true, error: 'Auth session changed before data reset' }
+  }
   cloudWritesBlocked = true
   try {
     await clearCloudQueue()
     await waitForActiveCloudWrites()
-    const paths = savePaths()
+    if (!expectedUserMatches(expectedUserId)) {
+      return { success: false, stale: true, error: 'Auth session changed before data reset' }
+    }
+    const paths = savePaths(userId)
     for (const file of [paths.target, paths.temp, paths.backup]) {
       if (fs.existsSync(file)) fs.unlinkSync(file)
     }
-    if (supabase && currentUserId()) {
-      const { error } = await supabase.from('user_states').delete().eq('user_id', currentUserId())
+    if (supabase && userId) {
+      const { error } = await supabase.from('user_states').delete().eq('user_id', userId)
       if (error) throw error
     }
     return { success: true }
@@ -621,7 +663,7 @@ ipcMain.handle('auth-status', async (event) => {
   return { success: true, configured: !!supabase && authIsConfigured(), user: publicUser(currentSession?.user) }
 })
 
-ipcMain.handle('account-delete', async (event, confirmation) => {
+ipcMain.handle('account-delete', async (event, confirmation, expectedUserId) => {
   if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
   if (String(confirmation || '').trim().toUpperCase() !== 'DELETE') {
     return { success: false, error: 'Confirmation did not match' }
@@ -631,6 +673,9 @@ ipcMain.handle('account-delete', async (event, confirmation) => {
   }
   const userId = currentUserId()
   if (!supabase || !userId) return { success: false, error: 'Not signed in' }
+  if (!expectedUserId || userId !== expectedUserId) {
+    return { success: false, stale: true, error: 'Auth session changed before account deletion' }
+  }
 
   accountDeletionInProgress = true
   cloudWritesBlocked = true
@@ -643,15 +688,19 @@ ipcMain.handle('account-delete', async (event, confirmation) => {
 
     // delete_user() is a security-definer RPC. Once this succeeds, the remote
     // deletion is committed and all later cleanup failures become warnings.
-    const { error } = await supabase.rpc('delete_user')
+    const { error } = await supabase.rpc('delete_user', { expected_user_id: userId })
     if (error) throw error
     remoteDeleted = true
-    currentSession = null
 
-    try {
-      await supabase.auth.signOut({ scope: 'local' })
-    } catch (error) {
-      warnings.push(`Could not clear the Supabase session: ${error.message}`)
+    // A different account may have become active in another auth surface while
+    // the RPC was in flight. Never sign out or remove that newer session.
+    if (currentUserId() === userId) {
+      try {
+        await supabase.auth.signOut({ scope: 'local' })
+      } catch (error) {
+        warnings.push(`Could not clear the Supabase session: ${error.message}`)
+      }
+      if (currentUserId() === userId) currentSession = null
     }
     try {
       const paths = savePaths(userId)
@@ -679,16 +728,18 @@ ipcMain.handle('account-delete', async (event, confirmation) => {
     } catch (error) {
       warnings.push(`Could not remove every recovery snapshot: ${error.message}`)
     }
-    try {
-      if (fs.existsSync(authStorePath())) fs.unlinkSync(authStorePath())
-    } catch (error) {
-      warnings.push(`Could not remove the local auth session: ${error.message}`)
+    if (!currentUserId()) {
+      try {
+        if (fs.existsSync(authStorePath())) fs.unlinkSync(authStorePath())
+      } catch (error) {
+        warnings.push(`Could not remove the local auth session: ${error.message}`)
+      }
     }
-    return { success: true, warning: warnings.join(' ') }
+    return { success: true, deletedUserId: userId, warning: warnings.join(' ') }
   } catch (error) {
     if (remoteDeleted) {
       warnings.push(error.message)
-      return { success: true, warning: `Account deleted, but local cleanup was incomplete: ${warnings.join(' ')}` }
+      return { success: true, deletedUserId: userId, warning: `Account deleted, but local cleanup was incomplete: ${warnings.join(' ')}` }
     }
     return { success: false, error: error.message }
   } finally {
@@ -714,42 +765,63 @@ ipcMain.handle('auth-google', async (event) => {
   }
 })
 
-ipcMain.handle('auth-sign-out', async (event) => {
+ipcMain.handle('auth-sign-out', async (event, expectedUserId) => {
   if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
+  if (!expectedUserMatches(expectedUserId)) {
+    return { success: false, stale: true, error: 'Auth session changed before sign-out' }
+  }
+  const userId = currentUserId()
   cloudWritesBlocked = true
   let warning = ''
   try {
     await clearCloudQueue()
     await waitForActiveCloudWrites()
-    if (supabase) await supabase.auth.signOut({ scope: 'local' })
+    if (!expectedUserMatches(expectedUserId)) {
+      return { success: false, stale: true, error: 'Auth session changed before sign-out' }
+    }
+    if (supabase) {
+      await supabase.auth.signOut({ scope: 'local' })
+      if (currentUserId() && currentUserId() !== userId) {
+        return { success: false, stale: true, error: 'Auth session changed during sign-out' }
+      }
+    }
   } catch (error) {
     warning = error.message
   } finally {
-    currentSession = null
     cloudWritesBlocked = false
   }
+  if (currentUserId() === userId) currentSession = null
   return { success: true, warning }
 })
 
-ipcMain.handle('cloud-load', async (event) => {
+ipcMain.handle('cloud-load', async (event, expectedUserId = '') => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
-    if (!supabase || !currentUserId()) throw new Error('Not signed in')
-    const { data, error } = await supabase.from('user_states').select('state, updated_at').eq('user_id', currentUserId()).maybeSingle()
+    const userId = currentUserId()
+    if (!supabase || !userId) throw new Error('Not signed in')
+    if (expectedUserId && userId !== expectedUserId) throw new Error('Auth session changed before cloud load')
+    const { data, error } = await supabase.from('user_states').select('state, updated_at').eq('user_id', userId).maybeSingle()
     if (error) throw error
+    if (currentUserId() !== userId) {
+      return { success: false, stale: true, data: null, error: 'Auth session changed during cloud load' }
+    }
     return { success: true, data: data?.state || null, updatedAt: data?.updated_at || null }
   } catch (error) {
     return { success: false, data: null, error: error.message }
   }
 })
 
-ipcMain.handle('cloud-save', async (event, data) => {
+ipcMain.handle('cloud-save', async (event, data, expectedUserId = '') => {
   try {
     if (!isTrustedSender(event)) throw new Error('Untrusted sender')
     if (cloudWritesBlocked) throw new Error('Cloud writes are temporarily paused')
     if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('Invalid data')
     const userId = currentUserId()
+    if (expectedUserId && userId !== expectedUserId) throw new Error('Auth session changed before cloud save')
     const result = await saveStateToCloud(data, userId)
+    if (currentUserId() !== userId) {
+      return { success: false, stale: true, error: 'Auth session changed during cloud save' }
+    }
     if (result?.success && userId === currentUserId()) {
       lastCloudSignature = cloudStateSignature(data)
       setCloudSyncState({
@@ -828,17 +900,27 @@ if (process.defaultApp) {
 
 app.on('second-instance', (_event, commandLine) => {
   const deepLink = commandLine.find(value => value.startsWith(`${AUTH_SCHEME}://`))
-  if (deepLink) handleAuthCallback(deepLink)
+  if (deepLink) pendingAuthUrl = deepLink
   pendingShowRequested = true
-  if (app.isReady() && dataDir) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
     showMainWindow()
     pendingShowRequested = false
+    if (pendingAuthUrl && supabase) {
+      const authUrl = pendingAuthUrl
+      pendingAuthUrl = ''
+      void handleAuthCallback(authUrl)
+    }
   }
 })
 
 app.on('open-url', (event, url) => {
   event.preventDefault()
-  handleAuthCallback(url)
+  pendingAuthUrl = url
+  if (mainWindow && !mainWindow.isDestroyed() && supabase) {
+    const authUrl = pendingAuthUrl
+    pendingAuthUrl = ''
+    void handleAuthCallback(authUrl)
+  }
 })
 
 app.whenReady().then(async () => {
@@ -860,7 +942,8 @@ app.whenReady().then(async () => {
   createWindow({ show: pendingShowRequested || !canStartHidden })
   pendingShowRequested = false
   syncTrayState()
-  const startupLink = process.argv.find(value => value.startsWith(`${AUTH_SCHEME}://`))
+  const startupLink = pendingAuthUrl || process.argv.find(value => value.startsWith(`${AUTH_SCHEME}://`))
+  pendingAuthUrl = ''
   if (startupLink) setTimeout(() => handleAuthCallback(startupLink), 500)
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow({ show: true })

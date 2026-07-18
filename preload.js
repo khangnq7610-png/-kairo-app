@@ -2,17 +2,18 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electron', {
   isElectron: true,
-  saveData: (data) => ipcRenderer.invoke('save-data', data),
-  loadData: () => ipcRenderer.invoke('load-data'),
-  clearData: () => ipcRenderer.invoke('clear-data'),
+  isKairoDesktop: true,
+  saveData: (data, expectedUserId) => ipcRenderer.invoke('save-data', data, expectedUserId),
+  loadData: (expectedUserId) => ipcRenderer.invoke('load-data', expectedUserId),
+  clearData: (expectedUserId) => ipcRenderer.invoke('clear-data', expectedUserId),
   authStatus: () => ipcRenderer.invoke('auth-status'),
   signInWithGoogle: () => ipcRenderer.invoke('auth-google'),
-  signOut: () => ipcRenderer.invoke('auth-sign-out'),
-  cloudLoad: () => ipcRenderer.invoke('cloud-load'),
-  cloudSave: (data) => ipcRenderer.invoke('cloud-save', data),
+  signOut: (expectedUserId) => ipcRenderer.invoke('auth-sign-out', expectedUserId),
+  cloudLoad: (expectedUserId) => ipcRenderer.invoke('cloud-load', expectedUserId),
+  cloudSave: (data, expectedUserId) => ipcRenderer.invoke('cloud-save', data, expectedUserId),
   saveMigrationSnapshot: (payload) => ipcRenderer.invoke('migration-snapshot-save', payload),
   notify: (payload) => ipcRenderer.invoke('notify', payload),
-  deleteAccount: (confirmation) => ipcRenderer.invoke('account-delete', confirmation),
+  deleteAccount: (confirmation, expectedUserId) => ipcRenderer.invoke('account-delete', confirmation, expectedUserId),
   getCloudSyncStatus: () => ipcRenderer.invoke('cloud-sync-status'),
   retryCloudSync: () => ipcRenderer.invoke('cloud-retry'),
   onCloudSyncStatus: (callback) => {
@@ -22,8 +23,8 @@ contextBridge.exposeInMainWorld('electron', {
   },
   getBackgroundPrefs: () => ipcRenderer.invoke('get-background-prefs'),
   setBackgroundPrefs: (prefs) => ipcRenderer.invoke('set-background-prefs', prefs),
-  listMigrationSnapshots: () => ipcRenderer.invoke('migration-snapshot-list'),
-  loadMigrationSnapshot: (id) => ipcRenderer.invoke('migration-snapshot-load', id),
+  listMigrationSnapshots: (expectedOwner) => ipcRenderer.invoke('migration-snapshot-list', expectedOwner),
+  loadMigrationSnapshot: (id, expectedOwner) => ipcRenderer.invoke('migration-snapshot-load', id, expectedOwner),
   onAuthChanged: (callback) => {
     const listener = (_event, payload) => callback(payload);
     ipcRenderer.on('auth-changed', listener);

@@ -1,12 +1,15 @@
 // Kairo PWA shell. Bump CACHE_VERSION whenever a shipped static asset changes.
 const CACHE_PREFIX = 'kairo-pwa-';
-const CACHE_VERSION = 'shell-v2';
+const CACHE_VERSION = 'shell-v5';
 const CACHE_NAME = `${CACHE_PREFIX}${CACHE_VERSION}`;
 const INDEX_URL = new URL('./index.html', self.registration.scope).href;
 const CORE_ASSETS = [
   './',
   './index.html',
   './app.js',
+  './web-auth.js',
+  './web-config.json',
+  './vendor/supabase.js',
   './manifest.webmanifest',
   './icon-192.png',
   './icon-512.png',
