@@ -11,6 +11,7 @@ contextBridge.exposeInMainWorld('electron', {
   cloudSave: (data) => ipcRenderer.invoke('cloud-save', data),
   saveMigrationSnapshot: (payload) => ipcRenderer.invoke('migration-snapshot-save', payload),
   notify: (payload) => ipcRenderer.invoke('notify', payload),
+  deleteAccount: (confirmation) => ipcRenderer.invoke('account-delete', confirmation),
   getCloudSyncStatus: () => ipcRenderer.invoke('cloud-sync-status'),
   retryCloudSync: () => ipcRenderer.invoke('cloud-retry'),
   onCloudSyncStatus: (callback) => {

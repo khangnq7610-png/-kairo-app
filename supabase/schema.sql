@@ -33,3 +33,32 @@ create policy "Users can delete their own Kairo state"
 on public.user_states for delete
 to authenticated
 using ((select auth.uid()) = user_id);
+
+-- Authenticated users may permanently delete only their own Kairo account.
+-- The auth.users deletion cascades to public.user_states through the FK above.
+create or replace function public.delete_user()
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  caller_id uuid := auth.uid();
+  deleted_rows integer;
+begin
+  if caller_id is null then
+    raise exception 'Not authenticated' using errcode = '42501';
+  end if;
+
+  delete from auth.users
+  where id = caller_id;
+
+  get diagnostics deleted_rows = row_count;
+  if deleted_rows <> 1 then
+    raise exception 'Account not found' using errcode = 'P0002';
+  end if;
+end;
+$$;
+
+revoke all on function public.delete_user() from public, anon;
+grant execute on function public.delete_user() to authenticated;

@@ -9,6 +9,7 @@ let authConfigured = false;
 // committed. During that window S still holds the guest profile while the main
 // process already reports the account user, so outbound writes must be frozen.
 let migrationInProgress = false;
+let accountDeletionInProgress = false;
 
 function userStorageKey(userId) {
   return `kairo_user_${String(userId || '').replace(/[^a-f0-9-]/gi, '')}`;
@@ -520,6 +521,7 @@ function load() {
 }
 
 function save() {
+  if (accountDeletionInProgress) return;
   try {
     S.schemaVersion = SCHEMA_VERSION;
     S.updatedAt = new Date().toISOString();
@@ -4688,6 +4690,98 @@ async function refreshBackgroundPrefsUI() {
   if (launchAtLogin) launchAtLogin.checked = prefs.launchAtLogin === true;
 }
 
+// ─── DELETE ACCOUNT ──────────────────────────────────────────────────────────
+function openDeleteAccountModal() {
+  if (!currentAuthUser || accountDeletionInProgress) return;
+  const input = document.getElementById('delete-confirm-input');
+  if (input) input.value = '';
+  setDeleteAccountBusy(false);
+  updateDeleteConfirmState();
+  openModal('delete-account-modal');
+}
+
+function closeDeleteAccountModal() {
+  if (accountDeletionInProgress) return;
+  closeModal('delete-account-modal');
+}
+
+function updateDeleteConfirmState() {
+  const input = document.getElementById('delete-confirm-input');
+  const btn = document.getElementById('delete-account-confirm');
+  if (btn && input) btn.disabled = accountDeletionInProgress || input.value.trim().toUpperCase() !== 'DELETE';
+}
+
+function setDeleteAccountBusy(busy) {
+  const input = document.getElementById('delete-confirm-input');
+  const btn = document.getElementById('delete-account-confirm');
+  const cancel = document.getElementById('delete-account-cancel');
+  if (input) input.disabled = busy;
+  if (cancel) cancel.disabled = busy;
+  if (btn) btn.textContent = busy ? 'DELETING…' : 'DELETE FOREVER';
+  updateDeleteConfirmState();
+}
+
+function removeBrowserAccountArtifacts(userId) {
+  try { localStorage.removeItem(userStorageKey(userId)); } catch {}
+  for (const snapshot of localRecoverySnapshots()) {
+    if (snapshot.userId !== userId) continue;
+    try { localStorage.removeItem(snapshot.id); } catch {}
+  }
+}
+
+async function confirmDeleteAccount() {
+  if (accountDeletionInProgress) return;
+  const input = document.getElementById('delete-confirm-input');
+  if (input?.value.trim().toUpperCase() !== 'DELETE') return;
+  if (!window.electron?.deleteAccount) {
+    toast('Account deletion is not available in this build.', 'ach');
+    return;
+  }
+  const deletedUserId = currentAuthUser?.id;
+  if (!deletedUserId) return;
+
+  let completed = false;
+  accountDeletionInProgress = true;
+  setDeleteAccountBusy(true);
+  try {
+    const result = await window.electron.deleteAccount('DELETE');
+    if (!result?.success) throw new Error(result?.error || 'Could not delete account');
+
+    // The server deletion has committed. Remove only this account's browser
+    // artifacts, then switch to the independent guest profile.
+    removeBrowserAccountArtifacts(deletedUserId);
+    localStorage.removeItem('kairo_has_account');
+    currentAuthUser = null;
+    tutorialAutoStartUser = '';
+    setActiveStorageUser(null);
+    const guestState = await loadFromDisk();
+    S = guestState || loadStateFromStorageKey(PENDING_KEY) || defaultState();
+    normalizeStateInPlace();
+    returningLogin = false;
+    accountDeletionInProgress = false;
+    closeDeleteAccountModal();
+    if (S.setupDone) {
+      document.getElementById('setup').style.display = 'none';
+      setSetupBackgroundInert(false);
+      initApp();
+    } else {
+      setupStep = 0;
+      document.getElementById('setup').style.display = 'flex';
+      if (!restoreOnboardingDraft()) renderSetupStep();
+    }
+    completed = true;
+    toast('Kairo account deleted. Your Google account was not affected.', 'lvl');
+    if (result.warning) toast(result.warning, 'ach');
+  } catch (error) {
+    toast(error?.message || 'Could not delete account', 'ach');
+  } finally {
+    if (!completed) {
+      accountDeletionInProgress = false;
+      setDeleteAccountBusy(false);
+    }
+  }
+}
+
 function setCharacterPresentation(presentation) {
   const next = presentation === 'feminine' ? 'feminine' : 'masculine';
   if (S.character?.presentation === next) return;
@@ -4709,6 +4803,7 @@ function renderAccountSettings() {
   const status = document.getElementById('account-sync-status');
   const sync = document.getElementById('account-sync-btn');
   const signout = document.getElementById('account-signout-btn');
+  const deleteRow = document.getElementById('account-delete-row');
   if (!name || !email || !avatar || !status || !sync || !signout) return;
   if (!currentAuthUser) {
     name.textContent = 'Local profile';
@@ -4720,6 +4815,7 @@ function renderAccountSettings() {
     sync.disabled = !authConfigured;
     sync.title = authConfigured ? 'Back up and sync with Google' : 'Cloud backup is currently unavailable';
     signout.style.display = 'none';
+    if (deleteRow) deleteRow.style.display = 'none';
     renderCloudSyncLine();
     return;
   }
@@ -4730,6 +4826,7 @@ function renderAccountSettings() {
   sync.style.display = 'none';
   signout.style.display = 'inline-flex';
   avatar.textContent = (currentAuthUser.name || currentAuthUser.email || 'K').charAt(0).toUpperCase();
+  if (deleteRow) deleteRow.style.display = window.electron?.deleteAccount ? 'block' : 'none';
   renderCloudSyncLine();
 }
 
@@ -5588,6 +5685,7 @@ function openModal(id) {
 }
 
 function closeModal(id) {
+  if (id === 'delete-account-modal' && accountDeletionInProgress) return;
   const modal = document.getElementById(id);
   if (modal) modal.classList.remove('open');
   if (lastModalTrigger && typeof lastModalTrigger.focus === 'function') lastModalTrigger.focus();
@@ -5601,6 +5699,10 @@ document.querySelectorAll('.modal-bg').forEach((m) => {
       resolveMigrationChoice('cancel');
       return;
     }
+    if (m.id === 'delete-account-modal') {
+      closeDeleteAccountModal();
+      return;
+    }
     m.classList.remove('open');
   });
 });
@@ -5610,6 +5712,11 @@ document.addEventListener('keydown', event => {
   const migrationModal = document.getElementById('migration-choice-modal');
   if (migrationModal?.classList.contains('open')) {
     resolveMigrationChoice('cancel');
+    return;
+  }
+  const deleteModal = document.getElementById('delete-account-modal');
+  if (deleteModal?.classList.contains('open')) {
+    closeDeleteAccountModal();
     return;
   }
   const open = document.querySelector('.modal-bg.open');

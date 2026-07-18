@@ -10,6 +10,12 @@ Kairo uses Supabase Auth with Google OAuth, PKCE, a desktop deep link, and Row L
 
 The policies make `auth.uid()` match `user_id`, so authenticated users can only read and write their own Kairo state.
 
+Run the full schema again whenever this file changes. It also installs the
+`delete_user()` RPC used by **Delete Account**. The function is
+`security definer`, checks `auth.uid()`, and lets a signed-in user delete only
+their own Kairo account. Deleting a Kairo account does not delete the person's
+Google account.
+
 ## 2. Configure Google
 
 1. In Google Auth Platform, create a Web OAuth client.
@@ -55,6 +61,10 @@ Environment variables can override the file during development:
 3. Select **Continue with Google**.
 4. Confirm the browser returns to Kairo.
 5. Sign out and sign back in; the same habits and goals should be restored.
+6. With a disposable test account, use **Delete Account**, type `DELETE`, and
+   confirm that both `Authentication > Users` and the matching `user_states`
+   row are removed. Signing in again with the same Google address should create
+   a fresh Kairo account.
 
 Official references:
 

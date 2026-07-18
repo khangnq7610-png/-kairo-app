@@ -12,6 +12,7 @@ let supabase = null
 let currentSession = null
 let cloudSaveTimer = null
 let cloudWritesBlocked = false
+let accountDeletionInProgress = false
 let isQuitting = false
 let pendingShowRequested = false
 const activeNotifications = new Set()
@@ -618,6 +619,82 @@ ipcMain.handle('clear-data', async (event) => {
 ipcMain.handle('auth-status', async (event) => {
   if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
   return { success: true, configured: !!supabase && authIsConfigured(), user: publicUser(currentSession?.user) }
+})
+
+ipcMain.handle('account-delete', async (event, confirmation) => {
+  if (!isTrustedSender(event)) return { success: false, error: 'Untrusted sender' }
+  if (String(confirmation || '').trim().toUpperCase() !== 'DELETE') {
+    return { success: false, error: 'Confirmation did not match' }
+  }
+  if (accountDeletionInProgress || cloudWritesBlocked) {
+    return { success: false, error: 'Another account operation is in progress' }
+  }
+  const userId = currentUserId()
+  if (!supabase || !userId) return { success: false, error: 'Not signed in' }
+
+  accountDeletionInProgress = true
+  cloudWritesBlocked = true
+  let remoteDeleted = false
+  const warnings = []
+  try {
+    await clearCloudQueue()
+    await waitForActiveCloudWrites()
+    if (currentUserId() !== userId) throw new Error('Auth session changed before deletion')
+
+    // delete_user() is a security-definer RPC. Once this succeeds, the remote
+    // deletion is committed and all later cleanup failures become warnings.
+    const { error } = await supabase.rpc('delete_user')
+    if (error) throw error
+    remoteDeleted = true
+    currentSession = null
+
+    try {
+      await supabase.auth.signOut({ scope: 'local' })
+    } catch (error) {
+      warnings.push(`Could not clear the Supabase session: ${error.message}`)
+    }
+    try {
+      const paths = savePaths(userId)
+      for (const file of [paths.target, paths.temp, paths.backup]) {
+        if (fs.existsSync(file)) fs.unlinkSync(file)
+      }
+    } catch (error) {
+      warnings.push(`Could not remove the account save: ${error.message}`)
+    }
+    try {
+      const dir = migrationSnapshotsDir()
+      if (fs.existsSync(dir)) {
+        for (const file of fs.readdirSync(dir)) {
+          if (!file.endsWith('.json') && !file.endsWith('.json.tmp')) continue
+          const target = path.join(dir, file)
+          let snapshot = null
+          try {
+            snapshot = JSON.parse(fs.readFileSync(target, 'utf8'))
+          } catch {
+            continue
+          }
+          if (snapshot?.userId === userId) fs.unlinkSync(target)
+        }
+      }
+    } catch (error) {
+      warnings.push(`Could not remove every recovery snapshot: ${error.message}`)
+    }
+    try {
+      if (fs.existsSync(authStorePath())) fs.unlinkSync(authStorePath())
+    } catch (error) {
+      warnings.push(`Could not remove the local auth session: ${error.message}`)
+    }
+    return { success: true, warning: warnings.join(' ') }
+  } catch (error) {
+    if (remoteDeleted) {
+      warnings.push(error.message)
+      return { success: true, warning: `Account deleted, but local cleanup was incomplete: ${warnings.join(' ')}` }
+    }
+    return { success: false, error: error.message }
+  } finally {
+    accountDeletionInProgress = false
+    cloudWritesBlocked = false
+  }
 })
 
 ipcMain.handle('auth-google', async (event) => {

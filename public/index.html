@@ -1439,6 +1439,10 @@ body.minimal-mode .section-sub{font-size:13px;line-height:1.6}
       <button class="btn btn-ghost" id="account-signout-btn" onclick="signOutAccount()" style="display:none">SIGN OUT</button>
     </div>
     <button type="button" id="cloud-sync-line" onclick="retryCloudSyncNow()" style="display:none;margin-top:12px;width:100%;text-align:left;background:var(--s2);border:1px solid var(--border2);border-radius:10px;padding:9px 12px;font-family:inherit;font-size:12px;color:var(--muted);cursor:default"></button>
+    <div id="account-delete-row" style="display:none;margin-top:12px;padding-top:12px;border-top:1px solid var(--border2)">
+      <button class="btn btn-ghost" id="account-delete-btn" onclick="openDeleteAccountModal()" style="border-color:rgba(255,85,85,.3);color:var(--red)">DELETE ACCOUNT</button>
+      <div style="font-size:10px;color:var(--muted);margin-top:6px;line-height:1.5">Permanently removes your Kairo account and its cloud data. Your Google account is not deleted.</div>
+    </div>
   </div>
 
   <div class="card g1">
@@ -1610,6 +1614,18 @@ body.minimal-mode .section-sub{font-size:13px;line-height:1.6}
       <button class="btn btn-ghost" id="migration-use-cloud" onclick="resolveMigrationChoice('cloud')" style="padding:12px">USE CLOUD DATA</button>
     </div>
     <button type="button" class="focus-link" id="migration-cancel" onclick="resolveMigrationChoice('cancel')" style="display:block;margin:12px auto 0">Cancel — stay signed out on this device</button>
+  </div>
+</div>
+
+<div class="modal-bg" id="delete-account-modal" style="z-index:13000">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="delete-account-title" style="width:460px">
+    <div class="modal-title" id="delete-account-title" style="color:var(--red)">DELETE ACCOUNT</div>
+    <div style="font-size:12px;color:var(--muted);line-height:1.65;margin-bottom:14px">This permanently deletes your Kairo account and its cloud data. Your Google account is not deleted, and your separate local guest profile stays on this device. This cannot be undone.</div>
+    <div class="field"><label for="delete-confirm-input">TYPE <b style="color:var(--text)">DELETE</b> TO CONFIRM</label><input type="text" id="delete-confirm-input" autocomplete="off" oninput="updateDeleteConfirmState()" placeholder="DELETE" style="width:100%" /></div>
+    <div style="display:flex;gap:8px;margin-top:6px">
+      <button class="btn btn-primary" id="delete-account-confirm" onclick="confirmDeleteAccount()" disabled style="flex:1;padding:12px;background:var(--red);border-color:var(--red)">DELETE FOREVER</button>
+      <button class="btn btn-ghost" id="delete-account-cancel" onclick="closeDeleteAccountModal()" style="padding:12px">CANCEL</button>
+    </div>
   </div>
 </div>
 
